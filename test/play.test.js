@@ -90,13 +90,13 @@ test('other sports: draws, boxing, tennis, MMA, and refunds when no result ever 
   const net = globalThis.fetch; globalThis.fetch = async (u, o) => { u = new URL(u); log.push(u.host + u.pathname); const J = x => new Response(JSON.stringify(x));
     if (u.host === 'bb') return u.pathname.includes('results') ? J({ bouts: box ? [{ id: 5, date: iso(now + D).slice(0, 10), a: { name: 'Al' }, b: { name: 'Bo' }, winner: 'b' }] : [] }) : J({ events: [{ date: iso(now + D).slice(0, 10), bouts: [{ id: 5, a: { name: 'Al' }, b: { name: 'Bo' }, forecast: { p_a: 0.6 } }, { id: 6, a: { name: 'No' }, b: { name: 'Odds' } }] }] });
     if (u.host === 'fd') { assert.equal(o.headers['X-Auth-Token'], 'F'); if (!/PL|v4\/matches/.test(u.pathname)) return new Response('{}', { status: 403 }); const up = [fin ? m(1, 'City', 'Leeds', now + 2 * H, 2, 2) : m(1, 'City', 'Leeds', now + 2 * H, null, null, 'TIMED'), fin ? m(2, 'Villa', 'City', now + 2 * H, 3, 1, 'FINISHED', { duration: 'PENALTY_SHOOTOUT', regularTime: { home: 1, away: 1 } }) : m(2, 'Villa', 'City', now + 2 * H, null, null, 'TIMED')]; return J({ matches: [...past, ...up] }); }
-    assert.equal(u.searchParams.get('apiKey'), 'O'); const lg = u.searchParams.get('sportId') === '12' ? 't' : 'm', id = lg === 't' ? 121 : 201;
+    assert.equal(u.searchParams.get('apiKey'), 'O'); const lg = { 12: 't', 20: 'm', 21: 'x' }[u.searchParams.get('sportId')], id = { t: 121, m: 201, x: 211 }[lg]; if (lg === 'x' || u.searchParams.get('tournamentIds') === '211') return J([]);
     if (u.pathname.endsWith('fixtures')) return J([{ fixtureId: lg + '1', tournamentId: id, tournamentName: lg === 't' ? 'ATP Doha' : 'UFC 330', categoryName: '', participant1Name: 'P One', participant2Name: 'P Two' }, { fixtureId: 'dd', tournamentId: id, participant1Name: 'A/B', participant2Name: 'C/D' }]);
     if (u.pathname.endsWith('tournaments')) { const t = u.searchParams.get('tournamentIds'), q = p => ({ players: { 0: { active: true, price: p } } }); return J([{ fixtureId: (t === '121' ? 't' : 'm') + '1', statusId: 0, startTime: iso(now + 3 * H), bookmakerOdds: { pinnacle: { markets: { [t]: { outcomes: { [t]: q(1.25), [+t + 1]: q(4) } } } } } }]); }
     return J({ markets: { 121: { outcomes: { 121: { players: { 0: { result: ten } } } } } } }); };
   try {
     const tick = async (n = 1, step = 6e4) => { let d = []; for (let i = 0; i < n; i++) { T.now += step; await more.refresh(sql, store, env, T.now); d.push(...jb.settle(sql)); } return d; };
-    await tick(20); let L = (await a('games')).games; const G = lg => L.filter(g => g.lg === lg);
+    env.OP_KEY = ''; await tick(2); env.OP_KEY = 'O'; await tick(20); let L = (await a('games')).games; const G = lg => L.filter(g => g.lg === lg);
     assert.equal(G('boxing').length, 1); assert.equal(G('boxing')[0].mh, 1.67); assert.equal(G('boxing')[0].tbd, 1); assert.equal(G('soccer').length, 2); assert.equal(G('tennis')[0].p, 0.76); assert.equal(G('mma')[0].ln, 'UFC 330'); assert.equal(G('nfl').length, 3);
     const s = G('soccer').find(g => g.h === 'City'); assert.ok(s.p > s.pd && s.pd > 0 && s.md > 1 && s.ln === 'Premier League');
     assert.ok((await a('bet', { k: 'g1', side: 'd', stake: 1 })).error); // no draws in the NFL
@@ -106,6 +106,6 @@ test('other sports: draws, boxing, tennis, MMA, and refunds when no result ever 
     ten = 'WIN'; T.now += 4 * H; d = await tick(4); assert.deepEqual(d.map(b => [b.k, b.st]), [['tennis:t1', 'won']]);
     box = true; T.now += 1.2 * D; d = await tick(4); assert.deepEqual(d.map(b => [b.k, b.st]), [['boxing:5', 'won']]);
     const before = (await a('me')).user.left; T.now += 4 * D; d = await tick(2); assert.deepEqual(d.map(b => [b.k, b.st]), [['mma:m1', 'void']]); assert.equal(Math.round(((await a('me')).user.left - before) * 100) / 100 % 50, 5);
-    kv.set('more', {}); db.exec('DELETE FROM games'); log.length = 0; T.now = Date.parse('2027-02-01T00:00:00Z'); await tick(24 * 28, H); const o = log.filter(x => x.startsWith('op')).length; assert.ok(o < 236, 'OddsPapi requests in a month: ' + o); console.log('requests in 28 days', o, 'boxing a day', log.filter(x => x.startsWith('bb')).length / 28);
+    kv.set('more', {}); db.exec('DELETE FROM games'); log.length = 0; T.now = Date.parse('2027-02-01T00:00:00Z'); await tick(24 * 28, H); const o = log.filter(x => x.startsWith('op')).length; assert.ok(o < 150, 'OddsPapi requests in a month: ' + o); console.log('requests in 28 days', o, 'boxing a day', log.filter(x => x.startsWith('bb')).length / 28);
   } finally { globalThis.fetch = net; }
 });

@@ -1,5 +1,6 @@
 // Games to pick from outside the NFL and NBA. Each source has its own small budget of requests and fails on its own.
-//   Boxing: Boxerbook (no key). Soccer: football-data.org (FD_KEY). Tennis and MMA: OddsPapi (OP_KEY, 250 requests a month).
+//   Soccer: football-data.org (FD_KEY). Tennis, MMA and boxing: OddsPapi (OP_KEY, 250 requests a month).
+//   Without OP_KEY boxing comes from Boxerbook, which has no key but often turns cloud servers away.
 const H = 3600e3, D = 24 * H, day = ms => new Date(ms).toISOString().slice(0, 10);
 const clip = p => Math.min(0.99, Math.max(0.01, Math.round(p * 100) / 100));
 
@@ -61,7 +62,7 @@ function soccerOdds(sql, now) {
 }
 
 /* ---------- tennis and MMA ---------- */
-const OP = { tennis: 12, mma: 20 }, TIER = [/^atp/i, /^wta/i, /slam|united cup|davis|billie/i, /challenger|125/i, /itf/i], tier = f => { const i = TIER.findIndex(r => r.test(f.categoryName || '') || r.test(f.tournamentName || '')); return i < 0 ? 9 : i; };
+const OP = { tennis: 12, mma: 20, boxing: 21 }, TIER = [/^atp/i, /^wta/i, /slam|united cup|davis|billie/i, /challenger|125/i, /itf/i], tier = f => { const i = TIER.findIndex(r => r.test(f.categoryName || '') || r.test(f.tournamentName || '')); return i < 0 ? 9 : i; };
 // Up to five tournaments (one odds request covers five), the biggest first. Doubles are left out.
 export function choose(lg, list) {
   const T = {}; for (const f of list || []) { if (!f.participant1Name || !f.participant2Name || /\//.test(f.participant1Name + f.participant2Name) || !f.tournamentId) continue; (T[f.tournamentId] ??= []).push(f); }
@@ -86,11 +87,11 @@ async function op(sql, kv, env, s, now) {
   if (s.n >= 235 || s.today >= 14) return;
   const call = (path, q) => { s.n++; s.today++; return get(`${env.OP}v4/${path}?${new URLSearchParams({ ...q, apiKey: env.OP_KEY })}`); };
   // Results first, and only for matches somebody picked.
-  const due = sql.exec("SELECT DISTINCT g.k,g.lg,g.start FROM games g WHERE g.lg IN('tennis','mma') AND g.state='pre' AND g.start<? AND (EXISTS(SELECT 1 FROM bets b WHERE b.k=g.k AND b.st='open') OR EXISTS(SELECT 1 FROM legs l JOIN bets b ON b.id=l.bid WHERE l.k=g.k AND l.st='open' AND b.st='open')) ORDER BY g.start", now - 2.5 * H).toArray();
+  const due = sql.exec("SELECT DISTINCT g.k,g.lg,g.start FROM games g WHERE g.lg IN('tennis','mma','boxing') AND g.k NOT GLOB 'boxing:[0-9]*' AND g.state='pre' AND g.start<? AND (EXISTS(SELECT 1 FROM bets b WHERE b.k=g.k AND b.st='open') OR EXISTS(SELECT 1 FROM legs l JOIN bets b ON b.id=l.bid WHERE l.k=g.k AND l.st='open' AND b.st='open')) ORDER BY g.start", now - 2.5 * H).toArray();
   s.tried ??= {}; for (const k in s.tried) if (s.tried[k] < now - 6 * D) delete s.tried[k];
   const g = due.find(x => now - (s.tried[x.k] || 0) > 3 * H);
   if (g) { s.tried[g.k] = now; const r = settled(g.lg, await call('settlements', { fixtureId: g.k.split(':')[1] })); if (r) sql.exec('UPDATE games SET state=?,res=? WHERE k=?', r.state, r.res, g.k); return; }
-  for (const lg of ['tennis', 'mma']) {
+  for (const lg of ['tennis', 'mma', 'boxing']) {
     const x = (s[lg] ??= {});
     if (x.tours?.length) { const T = x.tours; x.tours = null; for (const r of prices(lg, await call('odds-by-tournaments', { tournamentIds: T.map(t => t.id).join(','), bookmaker: 'pinnacle' }), T, now)) put(sql, r); return; }
     if (now - (x.at || 0) > (lg === 'tennis' ? D : 3 * D) && s.n < 200) { x.at = now; x.tours = choose(lg, await call('fixtures', { sportId: OP[lg], from: new Date(now).toISOString().slice(0, 19) + 'Z', to: new Date(now + (lg === 'tennis' ? 2 : 9) * D).toISOString().slice(0, 19) + 'Z', statusId: 0, hasOdds: true })); return; }
@@ -102,9 +103,9 @@ export async function refresh(sql, kv, env, now) {
   const all = (await kv.get('more')) || {};
   const run = async (name, on, f) => { const s = (all[name] ??= {}); if (!on || now < (s.pause || 0)) return; try { await f(s); s.err = ''; } catch (e) { s.err = e.message; s.pause = now + (e.wait || H / 2); console.log(name, e.message); } };
   await run('boxing', env.BB, async s => {
-    if (now - (s.sch || 0) > 8 * H) { s.sch = now; const L = boxing(await get(env.BB + 'v1/schedule?when=30d'), now); for (const g of L) put(sql, g); s.ok = now; return; }
-    const open = sql.exec("SELECT COUNT(*) c FROM games WHERE lg='boxing' AND state='pre' AND start<? AND start>?", now, now - 5 * D).one().c;
-    if (open && now - (s.res || 0) > 3 * H) { s.res = now; for (const g of boxing(await get(env.BB + 'v1/results?days=7'), now)) if (sql.exec('SELECT 1 FROM games WHERE k=?', g.k).toArray().length) put(sql, g); s.ok = now; }
+    if (!env.OP_KEY && now - (s.sch || 0) > 8 * H) { const L = boxing(await get(env.BB + 'v1/schedule?when=30d'), now); s.sch = now; for (const g of L) put(sql, g); s.ok = now; return; }
+    const open = sql.exec("SELECT COUNT(*) c FROM games WHERE lg='boxing' AND k GLOB 'boxing:[0-9]*' AND state='pre' AND start<? AND start>?", now, now - 5 * D).one().c;
+    if (open && now - (s.res || 0) > 3 * H) { const L = boxing(await get(env.BB + 'v1/results?days=7'), now); s.res = now; for (const g of L) if (sql.exec('SELECT 1 FROM games WHERE k=?', g.k).toArray().length) put(sql, g); s.ok = now; }
   });
   await run('soccer', env.FD_KEY, async s => {
     const head = { 'X-Auth-Token': env.FD_KEY }, c = COMPS.find(c => now - (s[c] || 0) > D);
