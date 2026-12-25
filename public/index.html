@@ -99,14 +99,14 @@ let tabsO=store('tabs',[]);const sports=()=>[...tabsO.map(k=>SPORTS.find(x=>x[0]
 let favT=store('teams',[]),favL=store('leagues',[]);
 
 /* ---------- fetching ---------- */
-const cache=new Map;let pauseUntil=0,lastOK=0,lastErr='';
+const cache=new Map;const pauses={};let pauseUntil=0,lastOK=0,lastErr='';
 async function api(u,ttl=30){
  const c=cache.get(u);if(c&&(c.p||Date.now()-c.t<ttl*1000))return c.p||c.v;
- if(Date.now()<pauseUntil)throw Error('The score source asked us to slow down. Trying again shortly.');
+ const es=/espn\.com/.test(u),hs=u.split('/')[2];if(Date.now()<(es?pauseUntil:pauses[hs]||0))throw Error('The score source asked us to slow down. Trying again shortly.');
  const p=(async()=>{
   const ac=new AbortController,t=setTimeout(()=>ac.abort(),20000);
   try{const r=await fetch(u,{signal:ac.signal});
-   if(r.status==429||r.status==403)pauseUntil=Date.now()+60000;
+   if(r.status==429||r.status==403){if(es)pauseUntil=Date.now()+60000;else pauses[hs]=Date.now()+60000}
    if(!r.ok)throw Error('Source answered '+r.status);
    const v=await r.json();cache.set(u,{t:Date.now(),v});lastOK=Date.now();return v}
   finally{clearTimeout(t);if(cache.size>250)cache.delete(cache.keys().next().value)}
@@ -358,7 +358,7 @@ function watch({mk,pr,m,o,E,LT,eR}){
  /* who matters on each team, so injuries to regulars stand out */
  const hurt=i=>A(A(s.injuries).find(q=>String(q.team?.id)==T[i].id)?.injuries).map(q=>({id:String(q.athlete?.id??''),n:q.athlete?.displayName,pos:q.athlete?.position?.abbreviation||'',st:String(q.status||q.type?.description||'')})).filter(q=>q.n&&!/active|probable/i.test(q.st)),
  role=i=>{const R={},p=x.nfl?.[i],put=(L,ns)=>A(L).slice(0,ns.length).forEach((q,k)=>R[q.id]??=ns[k]);if(p){put(p.pass,['leading passer']);put(p.rush,['leading rusher','second in rushing']);put(p.rec,['most targeted receiver','second most targeted','third most targeted']);put(p.def,['leading tackler','second in tackles','third in tackles'])}if(x.pl){const L=x.pl.filter(q=>q.t==T[i].id&&q.get('offensive','avgPoints')!=null).sort((a,b)=>b.get('offensive','avgPoints')-a.get('offensive','avgPoints'));L.slice(0,6).forEach(q=>R[q.id]=(+q.get('offensive','avgPoints')).toFixed(1)+' points a game')}return R},R=[role(0),role(1)],know=R.some(q=>Object.keys(q).length);
- if(A(s.injuries).length&&(know||(!/^(nfl|w?nba)$/.test(g.lg)&&sp!='soccer')||(sp=='soccer'))){const L=[0,1].map(i=>{const H=hurt(i),K=(Object.keys(R[i]).length?H.filter(q=>R[i][q.id]):H).sort((a,b)=>OUT.test(b.st)-OUT.test(a.st)).slice(0,4);return K.length?`<b>${nk(i)}:</b> `+K.map(q=>`${pn(q.n,q.id,sp,g.lg)} (${esc(R[i][q.id]||q.pos)}${R[i][q.id]||q.pos?', ':''}<b>${esc(q.st.toLowerCase())}</b>)`).join(', ')+(H.length>K.length?`, plus ${H.length-K.length} ${H.length-K.length==1?'other':'others'} listed below.`:'.'):''}).filter(Boolean);add('Key injuries',L.length?L:know?'None of either team\'s main players are on the injury report.':'')}
+ if(A(s.injuries).length&&(know||(!/^(nfl|w?nba)$/.test(g.lg)&&sp!='soccer')||(sp=='soccer'))){const L=[0,1].map(i=>{const H=hurt(i),K=(Object.keys(R[i]).length?H.filter(q=>R[i][q.id]):H).sort((a,b)=>OUT.test(b.st)-OUT.test(a.st)).slice(0,4);return K.length?`<b>${nk(i)}:</b> `+K.map(q=>`${pn(q.n,q.id,sp,g.lg)} (${esc(R[i][q.id]||q.pos)}${R[i][q.id]||q.pos?', ':''}<b>${esc(q.st.toLowerCase())}</b>)`).join(', ')+(H.length>K.length?`, plus ${H.length-K.length} ${H.length-K.length==1?'other':'others'} listed below.`:'.'):''}).filter(Boolean);const cnt=[0,1].map(i=>hurt(i).length);add('Key injuries',L.length?L:know&&cnt[0]+cnt[1]?`No main players are listed. The report has ${cnt[0]} for ${N(0)} and ${cnt[1]} for ${N(1)}, all below.`:know?'Nobody is on the injury report.':'')}
  /* one player per team, chosen by rank at his position and how weak the matchup is */
  const pl=[0,1].map(i=>{const bad=new Set(hurt(i).filter(q=>OUT.test(q.st)).map(q=>q.id)),C=[];
   if(x.nfl?.[i]?.R){const p=x.nfl[i],c=(L,n,k,u,a,dn)=>A(L).slice(0,n).filter(q=>!bad.has(q.id)).forEach(q=>{const z=p.R.look(q.id,k);if(z)C.push({q,z,u,d:areas[i][a],dn,gn:PGN[pgrp(sp,q.pos)]})});c(p.pass,1,'passing.passingYards/g','passing yards a game',2,'pass defense');c(p.rush,1,'rushing.rushingYards/g','rushing yards a game',3,'run defense');c(p.rec,2,'receiving.receivingYards/g','receiving yards a game',2,'pass defense')}
@@ -367,7 +367,7 @@ function watch({mk,pr,m,o,E,LT,eR}){
   if(sp=='soccer'){const q=A(x.sq?.[i]).filter(q=>!bad.has(String(q.id))).sort((a,b)=>(b.v('totalGoals')||0)-(a.v('totalGoals')||0))[0],n=q?.v('totalGoals');if(n>0){const as=q.v('goalAssists');return `${pn(q.n,q.id,sp,g.lg)} (${esc(T[i].ab)}): <b>${n}</b> ${n==1?'goal':'goals'}${as?` and ${as} ${as==1?'assist':'assists'}`:''} in ${q.v('appearances')} league matches.`}}return''});add('Players to watch',pl);
  /* form and rest */
  if(x.last){add('Form',[0,1].map(i=>{const L=A(x.last[i]).map(q=>res(q,T[i].id));if(L.length<3)return'';let k=1;while(k<L.length&&L[k]==L[0])k++;const c=q=>L.filter(y=>y==q).length,all=k==L.length,rec=sp=='soccer'?`${c('W')} won, ${c('D')} drawn, ${c('L')} lost`:c('D')?`${c('W')}-${c('L')}-${c('D')}`:`${c('W')}-${c('L')}`;return k>2&&L[0]!='D'?`${NN(i)} have ${L[0]=='W'?'won':'lost'} ${all?'all of their last '+L.length:k+' in a row'}.`:`${NN(i)} are ${rec} in their last ${L.length}.`}));
-  const dy=q=>new Date(iso(Z(q))+'T12:00Z')/864e5,rest=[0,1].map(i=>{const p=A(x.prev)[i];return p?Math.round(dy(g.date)-dy(p)):null}),L=[0,1].map(i=>{const d=rest[i];if(d==null||d<1)return'';if(sp=='basketball')return d==1?`${NN(i)} also played the night before.`:'';if(sp=='football')return d<=5?`${NN(i)} are on a short week, ${d} days after their last game.`:d>=12&&d<25?`${NN(i)} have had ${d} days off since their last game.`:'';return d<=3?`${NN(i)} played ${d==1?'yesterday':d+' days earlier'}.`.replace('yesterday','the day before'):''});add('Rest',L)}
+  const dy=q=>new Date(iso(Z(q))+'T12:00Z')/864e5,rest=[0,1].map(i=>{const p=A(x.prev)[i];return p?Math.round(dy(g.date)-dy(p)):null}),L=[0,1].map(i=>{const d=rest[i];if(d==null||d<1)return'';if(sp=='basketball')return d==1?`${NN(i)} also played the night before.`:'';if(sp=='football')return d<=5?`${NN(i)} are on a short week, ${d} days after their last game.`:d>=12&&d<25?`${NN(i)} have had ${d} days off since their last game.`:'';return d<=3?`${NN(i)} played ${d==1?'yesterday':d+' days earlier'}.`.replace('yesterday','the day before'):''});add('Rest',L[0]&&L[1]&&rest[0]==rest[1]?(sp=='basketball'?'Both teams also played the night before.':sp=='football'?(rest[0]<=5?`Both teams are on a short week, ${rest[0]} days after their last games.`:`Both teams have had ${rest[0]} days off.`):`Both teams played ${rest[0]==1?'the day before':rest[0]+' days earlier'}.`):L)}
  /* weather, only when it could change the game */
  const w=String(x.wx||''),t=w.match(/^(-?\d+)°([FC])/),v=w.match(/wind (\d+) (mph|km\/h) \(gusts (\d+)/),rn=w.match(/(\d+)% chance/);if(t){const f=t[2]=='F'?+t[1]:t[1]*1.8+32,mph=v?v[2]=='mph'?+v[1]:v[1]*.621:0,nf=sp=='football';add('Weather',[mph>=15&&`Wind around ${v[1]} ${v[2]} with gusts to ${v[3]}${nf?' can hurt deep passes and field goals':' can affect long balls and crosses'}.`,rn&&+rn[1]>=50&&`${rn[1]}% chance of rain or snow, so expect ${nf?'a slippery ball':'a slick pitch'}.`,f<=32?`It will be ${t[1]}°${t[2]} at the start, at or below freezing.`:f>=88?`It will be hot, ${t[1]}°${t[2]} at the start.`:''])}
  /* what is at stake */
@@ -377,7 +377,7 @@ function watch({mk,pr,m,o,E,LT,eR}){
  /* last meeting */
  const hh=A(s.headToHeadGames).flatMap(z=>A(z.events)).sort((a,b)=>new Date(b.gameDate)-new Date(a.gameDate))[0],nm=id=>{const i=T.findIndex(y=>y.id==String(id));return i<0?'':nk(i)},ss=A(s.seasonseries).find(q=>q.summary&&!/start|preseason/i.test(q.summary));
  if(hh&&nm(hh.homeTeamId)&&nm(hh.awayTeamId))add('Last meeting',`${nm(hh.homeTeamId)} <b>${esc(hh.homeTeamScore)}-${esc(hh.awayTeamScore)}</b> ${nm(hh.awayTeamId)}, ${dmy(hh.gameDate)}.`);else if(ss)add('This season',esc(ss.summary)+'.');
- const busy=['tab','last','wx'].some(k=>x[k]===undefined)||(/^(nfl|w?nba)$/.test(g.lg)&&x.lt===undefined)||(sp=='football'&&x.nfl===undefined)||(/^w?nba$/.test(g.lg)&&x.pl===undefined)||(sp=='soccer'&&x.sq===undefined);
+ const busy=['tab','last'].some(k=>x[k]===undefined)||(/^(nfl|w?nba)$/.test(g.lg)&&x.lt===undefined)||(sp=='football'&&x.nfl===undefined)||(/^w?nba$/.test(g.lg)&&x.pl===undefined)||(sp=='soccer'&&x.sq===undefined);
  return wt(W)+(busy?'<p class="mute small" style="margin-top:12px">Still loading</p>':W.length?'':'<p class="mute">Nothing to flag for this game yet.</p>')}
 /* Tennis and fights have less to go on, so these are shorter */
 function watchTennis(g,L,a,b,pr){const T=[g.h,g.a],W=[],N=i=>esc(T[i].n);if(pr)W.push(['Who is favored',[favLine(g,pr,'ranking points',N)]]);

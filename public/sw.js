@@ -1,5 +1,5 @@
 // Always load the newest site; use the saved copy only when offline. Scores are never saved here.
-const C='matchday-15';
+const C='matchday-16';
 self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch',e=>{if(e.request.method!='GET'||new URL(e.request.url).origin!=location.origin||new URL(e.request.url).pathname.startsWith('/api/'))return;
