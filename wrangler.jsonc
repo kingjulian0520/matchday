@@ -4,6 +4,7 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,
+  "routes": [{ "pattern": "matchdaystat.org", "custom_domain": true }],
   "keep_vars": true, // leave variables set in the Cloudflare dashboard alone
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "durable_objects": { "bindings": [{ "name": "ALERTS", "class_name": "Alerts" }] },
