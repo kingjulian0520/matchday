@@ -120,3 +120,24 @@ test('once a game starts, a bet on it cannot be cancelled, changed or added', as
   db.prepare("UPDATE games SET start=? WHERE k='g1'").run(start + 48 * H); await locked(); // moving the listed time afterwards does not unlock it
   T.now = start - H; db.prepare("UPDATE games SET start=?,state='in' WHERE k='g1'").run(start); await locked(); // started early
 });
+
+test('referrals pay once the friend bets, and cannot be farmed', async () => {
+  const { T, H, user, sql, kv, db } = setup(), ann = await user('Ann11');
+  const who = name => { let token; return async (path, body) => { const r = await jb.play({ sql, kv: { get: async k => kv.get(k), put: async (k, v) => kv.set(k, v) }, now: T.now, path, body, token, ip: name }); if (r.cookie !== undefined) token = r.cookie; return r.data; }; };
+  const join = async (name, ref) => { const p = who(name); return [p, await p('join', { name, symbols: ['star', 'moon', 'bolt'], ref })]; }, left = async p => (await p('me')).user.left;
+  assert.match((await join('Bad10', 'Nobody99'))[1].error, /Nobody has that/); assert.equal((await who('x')('me')).user, null);
+  const [bob, ok] = await join('Bob22', ' ann11 '); assert.ok(ok.ok); assert.equal(await left(ann), 50); assert.deepEqual({ ...(await ann('me')).user.refs }, { n: 1, paid: 0 });
+  await bob('bet', { k: 'g1', side: 'h', stake: 5 }); assert.equal(await left(ann), 150); await bob('bet', { k: 'g2', side: 'h', stake: 5 }); assert.equal(await left(ann), 150); // once only
+  assert.equal(await left(bob), 40); const me = (await ann('me')).user; assert.equal(me.total, 0); assert.equal(me.week, 0); // a bonus is not winnings, so the leaderboard ignores it
+  assert.match((await bob('refer', { code: 'Ann11' })).error, /only once/); assert.match((await ann('refer', { code: 'Ann11' })).error, /your own/); assert.match((await ann('refer', { code: 'Bob22' })).error, /refer you back/);
+  const [cat] = await join('Cat33'); await cat('bet', { k: 'g1', side: 'a', stake: 1 }); assert.equal((await cat('refer', { code: 'ANN11' })).user.canRef, false); assert.equal(await left(ann), 250); // added after joining
+  const [dan] = await join('Dan44'); T.now += 8 * 24 * H; assert.match((await dan('refer', { code: 'Ann11' })).error, /first week/); T.now -= 8 * 24 * H;
+  for (const n of ['Eve51', 'Eve52', 'Eve53', 'Eve54']) { const [e] = await join(n, 'Ann11'); await e('bet', { k: 'g3', side: 'h', stake: 1 }); }
+  assert.equal(await left(ann), 550); assert.deepEqual({ ...(await ann('me')).user.refs }, { n: 6, paid: 5 }); // five a week
+  await bob('remove'); assert.equal(await left(ann), 550); const [neu] = await join('New77'); assert.equal((await neu('me')).user.canRef, true); // a reused row number is not linked to Ann
+});
+
+test('an invite link shows the group before joining', async () => {
+  const { user } = setup(), a = await user('Ann11'), b = await user('Bob22'), g = (await a('club', { name: 'Boys', lg: 'all', icon: 'x', color: 'x' })).groups[0];
+  let x = await b('peek', { code: g.code.toLowerCase() }); assert.deepEqual([x.name, x.n, x.inn], ['Boys', 1, 0]); await b('enter', { code: g.code }); assert.equal((await b('peek', { code: g.code })).inn, 1); assert.match((await b('peek', { code: 'ZZZZZZ' })).error, /gone/);
+});

@@ -8,7 +8,7 @@ import * as more from './more.js';
 const MAX_PHONES = 60;
 const PUSH_HOSTS = /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
 const json = (x, status = 200, h = {}) => Response.json(x, { status, headers: { 'cache-control': 'no-store', ...h } });
-const PLAY = ['me', 'games', 'join', 'login', 'out', 'symbols', 'remove', 'sync', 'bet', 'parlay', 'cancel', 'club', 'edit', 'enter', 'leave', 'board', 'history', 'top', 'hide'];
+const PLAY = ['me', 'games', 'join', 'login', 'out', 'symbols', 'remove', 'sync', 'bet', 'parlay', 'cancel', 'club', 'edit', 'enter', 'leave', 'board', 'history', 'top', 'hide', 'peek', 'refer'];
 
 export default {
   async fetch(req, env) {

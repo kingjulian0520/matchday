@@ -1,6 +1,8 @@
 // Accounts, friend groups and Jozzy Bucks (JB). JB are pretend: they cannot be bought, sold or cashed out.
 import { chances, mult } from './scores.js';
 
+// A referral pays REFER once the friend places a first bet, for REF_WEEK friends in any 7 days. New accounts have a week to add a code.
+export const REFER = 100, REF_WEEK = 5;
 export const WEEKLY = 50, LEGS = 8, LGS = ['nfl', 'nba', 'soccer', 'tennis', 'mma', 'boxing'];
 const SYMBOLS = ['star', 'bolt', 'heart', 'moon', 'crown'], enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -20,6 +22,8 @@ CREATE TABLE IF NOT EXISTS bets(id INTEGER PRIMARY KEY, uid INT, wk TEXT, k TEXT
 CREATE INDEX IF NOT EXISTS b1 ON bets(uid, wk); CREATE INDEX IF NOT EXISTS b2 ON bets(st, k);
 CREATE TABLE IF NOT EXISTS legs(id INTEGER PRIMARY KEY, bid INT, k TEXT, lg TEXT, side TEXT, pick TEXT, vs TEXT, start INT, m REAL, st TEXT DEFAULT 'open');
 CREATE INDEX IF NOT EXISTS l1 ON legs(bid);
+CREATE TABLE IF NOT EXISTS refs(id INTEGER PRIMARY KEY, uid INT, fid INT, made INT, paid INT DEFAULT 0);
+CREATE INDEX IF NOT EXISTS r1 ON refs(uid); CREATE INDEX IF NOT EXISTS r2 ON refs(fid);
 CREATE TABLE IF NOT EXISTS joins(ip TEXT, day TEXT, n INT, PRIMARY KEY(ip, day));`);
   // base: 0 counts everyone's whole record, otherwise only games that start after that time count.
   if (!sql.exec('PRAGMA table_info(users)').toArray().some(c => c.name === 'hide')) sql.exec('ALTER TABLE users ADD COLUMN hide INT DEFAULT 0');
@@ -43,13 +47,17 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
   const signIn = async uid => { const t = rnd(32); run('INSERT INTO sessions VALUES(?,?,?)', await mac(kv, 's' + t), uid, now); return t; };
   // 50 JB for every week since the account was made (the first week counts), plus everything won, minus everything staked. Nothing expires.
   const left = uid => { const weeks = Math.round((Date.parse(wk) - Date.parse(week(one('SELECT made FROM users WHERE id=?', uid).made))) / 6048e5) + 1;
-    return r2(WEEKLY * Math.max(1, weeks) + one("SELECT COALESCE(SUM(pay-stake),0) v FROM bets WHERE uid=? AND st!='void'", uid).v); };
+    return r2(WEEKLY * Math.max(1, weeks) + REFER * one('SELECT COUNT(*) c FROM refs WHERE uid=? AND paid>0', uid).c + one("SELECT COALESCE(SUM(pay-stake),0) v FROM bets WHERE uid=? AND st!='void'", uid).v); };
+  const canRef = u => now - u.made < 7 * 864e5 && !one('SELECT 1 FROM refs WHERE fid=?', u.id);
+  // The code is the friend's account name, so it is easy to say out loud.
+  const referrer = (code, uid = 0) => { const u = one('SELECT id FROM users WHERE key=?', String(code).trim().toLowerCase()); need(u, 'Nobody has that referral code. Check it, or leave it blank.'); need(u.id !== uid, 'That is your own code.'); need(!uid || !one('SELECT 1 FROM refs WHERE uid=? AND fid=?', uid, u.id), 'You referred that friend, so they cannot refer you back.'); return u.id; };
+  const payRef = fid => { const x = one('SELECT * FROM refs WHERE fid=? AND paid=0', fid); if (x && one('SELECT COUNT(*) c FROM refs WHERE uid=? AND paid>?', x.uid, now - 7 * 864e5).c < REF_WEEK) run('UPDATE refs SET paid=? WHERE id=?', now, x.id); };
   const profit = "COALESCE(SUM(CASE st WHEN 'won' THEN pay-stake WHEN 'lost' THEN -stake ELSE 0 END),0)";
   // Whoever has been in the group longest runs it: the person who made it, then the next in line if they leave.
   const legsOf = id => all('SELECT pick,vs,lg,start,m,st FROM legs WHERE bid=? ORDER BY start,id', id);
   const owner = '(SELECT uid FROM members WHERE gid=c.id ORDER BY rowid LIMIT 1)';
   const mine = () => { const u = one('SELECT * FROM users WHERE id=?', me.id);
-    return { user: { name: u.name, hide: u.hide, left: left(u.id), week: r2(one(`SELECT ${profit} v FROM bets WHERE uid=? AND wk=?`, u.id, wk).v), total: r2(one(`SELECT ${profit} v FROM bets WHERE uid=?`, u.id).v) }, data: JSON.parse(u.data),
+    return { user: { name: u.name, hide: u.hide, left: left(u.id), week: r2(one(`SELECT ${profit} v FROM bets WHERE uid=? AND wk=?`, u.id, wk).v), total: r2(one(`SELECT ${profit} v FROM bets WHERE uid=?`, u.id).v), refs: one('SELECT COUNT(*) n, COALESCE(SUM(paid>0),0) paid FROM refs WHERE uid=?', u.id), canRef: canRef(u) }, data: JSON.parse(u.data),
       bets: all("SELECT b.id,b.k,b.lg,b.pick,b.vs,b.start,b.stake,b.m,b.st,b.pay,g.hs,g.aws,g.h FROM bets b LEFT JOIN games g ON g.k=b.k WHERE uid=? AND st!='void' ORDER BY (st='open') DESC, b.start DESC LIMIT 150", u.id).map(b => b.k === 'parlay' ? { ...b, legs: legsOf(b.id) } : b),
       groups: all(`SELECT c.id,c.name,c.code,c.lg,c.icon,c.color,c.base,(SELECT COUNT(*) FROM members WHERE gid=c.id) n,${owner}=m.uid own FROM clubs c JOIN members m ON m.gid=c.id WHERE m.uid=? ORDER BY c.id`, u.id) }; };
   const look = () => { const name = String(body.name ?? '').trim().slice(0, 24); need(name.length > 1, 'Give the group a name.'); return [name, LGS.includes(body.lg) ? body.lg : 'all', ICONS.includes(body.icon) ? body.icon : ICONS[0], COLORS.includes(body.color) ? body.color : COLORS[0]]; };
@@ -62,12 +70,16 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
         const pa = r2(1 - p - (pd || 0)); if (pd) { g.pd = pd; g.md = mult(pd); } return { ...g, p, mh: mult(p), ma: mult(Math.max(0.01, pa)) }; }).filter(Boolean), c = {};
       return { data: { games: L.filter(g => (c[g.lg] = (c[g.lg] || 0) + 1) <= 90) } };
     }
+    // What an invite link shows before anybody joins
+    if (path === 'peek') { const c = one('SELECT id,name,icon,color,(SELECT COUNT(*) FROM members WHERE gid=clubs.id) n FROM clubs WHERE code=?', String(body.code ?? '').trim().toUpperCase()); need(c, 'That group is gone, or the link is wrong.'); return { data: { ...c, inn: me && one('SELECT 1 FROM members WHERE gid=? AND uid=?', c.id, me.id) ? 1 : 0 } }; }
     if (path === 'join') {
       const name = nameOf(body.name), pin = pinOf(body.symbols), key = name.toLowerCase(), day = wk + Math.floor(now / 864e5), who = (await mac(kv, 'ip' + day + ip)).slice(0, 24);
       need((one('SELECT n FROM joins WHERE ip=? AND day=?', who, day)?.n || 0) < 10, 'Too many new accounts from here today. Try again tomorrow.');
       need(!one('SELECT 1 FROM users WHERE key=?', key), 'That name is taken. Try 2 different numbers, or sign in if it is yours.');
+      const by = String(body.ref ?? '').trim() ? referrer(body.ref) : 0;
       run('DELETE FROM joins WHERE day!=?', day); run('INSERT INTO joins VALUES(?,?,1) ON CONFLICT DO UPDATE SET n=n+1', who, day);
       const salt = rnd(16), id = one('INSERT INTO users(key,name,pin,salt,made) VALUES(?,?,?,?,?) RETURNING id', key, name, await mac(kv, salt + pin), salt, now).id;
+      if (by) run('INSERT INTO refs(uid,fid,made) VALUES(?,?,?)', by, id, now);
       return { data: { ok: true }, cookie: await signIn(id) };
     }
     if (path === 'login') {
@@ -79,7 +91,9 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
     need(me, 'Sign in first.');
     if (path === 'out') { run('DELETE FROM sessions WHERE h=?', th); return { data: { ok: true }, cookie: '' }; }
     if (path === 'symbols') { const pin = pinOf(body.symbols), salt = rnd(16); run('UPDATE users SET pin=?, salt=? WHERE id=?', await mac(kv, salt + pin), salt, me.id); run('DELETE FROM sessions WHERE uid=? AND h!=?', me.id, th); return { data: { ok: true } }; }
-    if (path === 'remove') { run('DELETE FROM legs WHERE bid IN (SELECT id FROM bets WHERE uid=?)', me.id); for (const t of ['sessions', 'members', 'bets']) run(`DELETE FROM ${t} WHERE uid=?`, me.id); run('DELETE FROM users WHERE id=?', me.id); return { data: { ok: true }, cookie: '' }; }
+    if (path === 'refer') { need(canRef(me), 'A referral code can only be added in your first week, and only once.'); run('INSERT INTO refs(uid,fid,made) VALUES(?,?,?)', referrer(body.code, me.id), me.id, now); if (one('SELECT 1 FROM bets WHERE uid=?', me.id)) payRef(me.id); return { data: mine() }; }
+    // Row numbers can be used again, so a deleted friend is unlinked instead of left pointing at somebody new.
+    if (path === 'remove') { run('DELETE FROM refs WHERE uid=? OR (fid=? AND paid=0)', me.id, me.id); run('UPDATE refs SET fid=0 WHERE fid=?', me.id); run('DELETE FROM legs WHERE bid IN (SELECT id FROM bets WHERE uid=?)', me.id); for (const t of ['sessions', 'members', 'bets']) run(`DELETE FROM ${t} WHERE uid=?`, me.id); run('DELETE FROM users WHERE id=?', me.id); return { data: { ok: true }, cookie: '' }; }
     if (path === 'sync') { const d = JSON.stringify({ prefs: body.prefs, teams: (body.teams || []).slice(0, 100), leagues: (body.leagues || []).slice(0, 50), tabs: (Array.isArray(body.tabs) ? body.tabs : []).filter(x => typeof x === 'string').slice(0, 8), tz: String(body.tz || '').slice(0, 40) }); need(d.length < 40000, 'Too many favorites to save.'); if (d !== me.data) run('UPDATE users SET data=? WHERE id=?', d, me.id); return { data: { ok: true } }; }
     // The server looks up the game and works out the odds itself, so a page cannot send its own.
     const pickOf = (k, side) => {
@@ -96,12 +110,12 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
       const legs = L.map(x => pickOf(x?.k, x?.side)).sort((a, b) => a.start - b.start), stake = stakeOf(), lgs = new Set(legs.map(l => l.lg));
       const id = place({ k: 'parlay', lg: lgs.size === 1 ? legs[0].lg : 'mix', side: '', pick: `${legs.length}-pick parlay`, vs: legs.map(l => l.pick).join(', '), start: legs[0].start, p: legs.reduce((t, l) => t * l.p, 1), m: r2(legs.reduce((t, l) => t * l.m, 1)) }, stake);
       for (const l of legs) run('INSERT INTO legs(bid,k,lg,side,pick,vs,start,m) VALUES(?,?,?,?,?,?,?,?)', id, l.k, l.lg, l.side, l.pick, l.vs, l.start, l.m);
-      return { data: mine() };
+      payRef(me.id); return { data: mine() };
     }
     if (path === 'bet') {
       const b = pickOf(body.k, body.side), stake = stakeOf();
       need(!one("SELECT 1 FROM bets WHERE uid=? AND k=? AND st='open'", me.id, b.k), 'You already picked this game. Cancel that pick to change it.');
-      place(b, stake);
+      place(b, stake); payRef(me.id);
       return { data: mine() };
     }
     if (path === 'cancel') { const b = one("SELECT b.*,g.state gs,g.start gt FROM bets b LEFT JOIN games g ON g.k=b.k WHERE b.id=? AND b.uid=? AND b.st='open'", Number(body.id) || 0, me.id); need(b, 'That pick is gone.');
