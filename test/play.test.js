@@ -109,3 +109,14 @@ test('other sports: draws, boxing, tennis, MMA, and refunds when no result ever 
     kv.set('more', {}); db.exec('DELETE FROM games'); log.length = 0; T.now = Date.parse('2027-02-01T00:00:00Z'); await tick(24 * 28, H); const o = log.filter(x => x.startsWith('op')).length; assert.ok(o < 150, 'OddsPapi requests in a month: ' + o); console.log('requests in 28 days', o, 'boxing a day', log.filter(x => x.startsWith('bb')).length / 28);
   } finally { globalThis.fetch = net; }
 });
+
+test('once a game starts, a bet on it cannot be cancelled, changed or added', async () => {
+  const { T, H, db, user } = setup(), a = await user('Ann11'), lock = /started/, start = T.now + 3 * H;
+  let r = await a('bet', { k: 'g1', side: 'h', stake: 10 }); const id = r.bets[0].id;
+  r = await a('parlay', { legs: [{ k: 'g1', side: 'a' }, { k: 'g3', side: 'h' }], stake: 5 }); const pid = r.bets.find(b => b.k === 'parlay').id;
+  const locked = async () => { for (const i of [id, pid]) assert.match((await a('cancel', { id: i })).error, lock); assert.equal((await a('me')).user.left, 35); };
+  T.now = start; await locked(); // the exact start time counts as started
+  assert.match((await a('bet', { k: 'g1', side: 'a', stake: 5 })).error, lock); assert.match((await a('parlay', { legs: [{ k: 'g1', side: 'h' }, { k: 'g3', side: 'h' }], stake: 5 })).error, lock);
+  db.prepare("UPDATE games SET start=? WHERE k='g1'").run(start + 48 * H); await locked(); // moving the listed time afterwards does not unlock it
+  T.now = start - H; db.prepare("UPDATE games SET start=?,state='in' WHERE k='g1'").run(start); await locked(); // started early
+});
