@@ -50,7 +50,7 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
   const owner = '(SELECT uid FROM members WHERE gid=c.id ORDER BY rowid LIMIT 1)';
   const mine = () => { const u = one('SELECT * FROM users WHERE id=?', me.id);
     return { user: { name: u.name, hide: u.hide, left: left(u.id), week: r2(one(`SELECT ${profit} v FROM bets WHERE uid=? AND wk=?`, u.id, wk).v), total: r2(one(`SELECT ${profit} v FROM bets WHERE uid=?`, u.id).v) }, data: JSON.parse(u.data),
-      bets: all("SELECT b.id,b.k,b.lg,b.pick,b.vs,b.start,b.stake,b.m,b.st,b.pay,g.hs,g.aws,g.h FROM bets b LEFT JOIN games g ON g.k=b.k WHERE uid=? AND st!='void' ORDER BY (st='open') DESC, b.start DESC LIMIT 40", u.id).map(b => b.k === 'parlay' ? { ...b, legs: legsOf(b.id) } : b),
+      bets: all("SELECT b.id,b.k,b.lg,b.pick,b.vs,b.start,b.stake,b.m,b.st,b.pay,g.hs,g.aws,g.h FROM bets b LEFT JOIN games g ON g.k=b.k WHERE uid=? AND st!='void' ORDER BY (st='open') DESC, b.start DESC LIMIT 150", u.id).map(b => b.k === 'parlay' ? { ...b, legs: legsOf(b.id) } : b),
       groups: all(`SELECT c.id,c.name,c.code,c.lg,c.icon,c.color,c.base,(SELECT COUNT(*) FROM members WHERE gid=c.id) n,${owner}=m.uid own FROM clubs c JOIN members m ON m.gid=c.id WHERE m.uid=? ORDER BY c.id`, u.id) }; };
   const look = () => { const name = String(body.name ?? '').trim().slice(0, 24); need(name.length > 1, 'Give the group a name.'); return [name, LGS.includes(body.lg) ? body.lg : 'all', ICONS.includes(body.icon) ? body.icon : ICONS[0], COLORS.includes(body.color) ? body.color : COLORS[0]]; };
   try {

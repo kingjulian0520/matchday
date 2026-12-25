@@ -85,7 +85,7 @@ export function settled(lg, j) {
 async function op(sql, kv, env, s, now) {
   const mon = day(now).slice(0, 7); if (s.mon !== mon) { s.mon = mon; s.n = 0; } if (s.day !== day(now)) { s.day = day(now); s.today = 0; }
   if (s.n >= 235 || s.today >= 14) return;
-  const call = (path, q) => { s.n++; s.today++; return get(`${env.OP}v4/${path}?${new URLSearchParams({ ...q, apiKey: env.OP_KEY })}`); };
+  const call = (path, q) => { s.n++; s.today++; return get(`${env.OP}v4/${path}?${new URLSearchParams({ ...q, apiKey: env.OP_KEY })}`).catch(e => { if (e.message === 'Error 404') return null; throw e; }); }; // 404 means nothing is scheduled in that window
   // Results first, and only for matches somebody picked.
   const due = sql.exec("SELECT DISTINCT g.k,g.lg,g.start FROM games g WHERE g.lg IN('tennis','mma','boxing') AND g.k NOT GLOB 'boxing:[0-9]*' AND g.state='pre' AND g.start<? AND (EXISTS(SELECT 1 FROM bets b WHERE b.k=g.k AND b.st='open') OR EXISTS(SELECT 1 FROM legs l JOIN bets b ON b.id=l.bid WHERE l.k=g.k AND l.st='open' AND b.st='open')) ORDER BY g.start", now - 2.5 * H).toArray();
   s.tried ??= {}; for (const k in s.tried) if (s.tried[k] < now - 6 * D) delete s.tried[k];
