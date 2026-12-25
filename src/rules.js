@@ -68,19 +68,5 @@ export function wants(p, g) {
   const m = p.mode?.[GROUP[g.sport]] || 'off';
   if (m === 'off') return false;
   if (m === 'all' && (g.sport !== 'basketball' || g.league === 'nba') && g.sport !== 'soccer') return true;
-  return A(p.teams).some(t => t.sp === g.sport && (t.id === g.h.id || t.id === g.a.id)) || A(p.leagues).includes(`${g.sport}|${g.league}`);
-}
-
-// Which feeds have to be checked to serve these phones.
-export function feeds(prefs) {
-  const f = new Set();
-  for (const p of prefs) {
-    const on = s => p.mode?.[s] && p.mode[s] !== 'off', T = s => A(p.teams).filter(t => t.sp === s), L = s => A(p.leagues).filter(x => x.startsWith(s + '|')).map(x => x.split('|')[1]);
-    if (on('nfl') && (p.mode.nfl === 'all' || T('football').length || L('football').length)) f.add('football/nfl');
-    if (on('nba')) { if (p.mode.nba === 'all') f.add('basketball/nba'); for (const l of [...T('basketball').map(t => t.lg), ...L('basketball')]) f.add('basketball/' + l); }
-    if (on('soccer')) { if (T('soccer').length) f.add('soccer/all'); for (const l of L('soccer')) f.add('soccer/' + l); }
-    if (on('tennis')) for (const l of ['atp', 'wta']) if (p.mode.tennis === 'all' || T('tennis').length || L('tennis').includes(l)) f.add('tennis/' + l);
-    if (on('mma')) { if (p.mode.mma === 'all') f.add('mma/ufc'); for (const l of [...T('mma').map(t => t.lg), ...L('mma')]) f.add('mma/' + l); }
-  }
-  return [...f].filter(x => /^[a-z]+\/[a-z0-9._-]+$/.test(x)).slice(0, 20);
+  return A(p.teams).some(t => t.sp === g.sport && ((t.id && (t.id === g.h.id || t.id === g.a.id)) || (t.n && (t.n === g.h.n || t.n === g.a.n)))) || A(p.leagues).includes(`${g.sport}|${g.league}`);
 }

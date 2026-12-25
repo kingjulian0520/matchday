@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { games, finished, change, wants, feeds } from '../src/rules.js';
+import { games, finished, change, wants } from '../src/rules.js';
 const team = (id, sc, extra = {}) => ({ id, team: { id, shortDisplayName: 'T' + id }, score: String(sc), ...extra });
 const ev = (state, period, name, h, a, extra = {}) => ({ events: [{ id: '1', date: '2026-12-25T18:00Z', competitions: [{ id: '1', status: { period, type: { state, name, completed: state === 'post' } }, competitors: [team('1', h, { homeAway: 'home', winner: state === 'post' && h > a }), team('2', a, { homeAway: 'away', winner: state === 'post' && a > h })], ...extra }] }] });
 // Plays a list of snapshots and returns the alert titles, the way the worker does.
@@ -31,5 +31,19 @@ test('first sight is quiet', () => assert.deepEqual(play('football', 'nfl', [I(3
 test('choices', () => {
   const g = games('football', 'nfl', I(1, 0, 0))[0];
   assert.equal(wants({ mode: { nfl: 'all' } }, g), true); assert.equal(wants({ mode: { nfl: 'mine' }, teams: [{ sp: 'football', id: '3' }] }, g), false); assert.equal(wants({ mode: { nfl: 'mine' }, teams: [{ sp: 'football', id: '2' }] }, g), true); assert.equal(wants({ mode: { nfl: 'off' }, teams: [{ sp: 'football', id: '2' }] }, g), false);
-  assert.deepEqual(feeds([{ mode: { nfl: 'all', nba: 'mine', soccer: 'mine', tennis: 'mine', mma: 'all' }, teams: [{ sp: 'soccer', lg: 'eng.1', id: '5' }], leagues: ['soccer|esp.1'] }]), ['football/nfl', 'soccer/all', 'soccer/esp.1', 'mma/ufc']);
+  assert.equal(wants({ mode: { nfl: 'mine' }, teams: [{ sp: 'football', id: '99', n: 'T2' }] }, g), true);
 });
+
+import { read, mult } from '../src/scores.js';
+import { week } from '../src/play.js';
+test('new score source', () => {
+  const G = o => ({ id: 7, date: '2026-12-25T18:00:00.000Z', home_team: { full_name: 'Chicago Bears' }, visitor_team: { full_name: 'Green Bay Packers' }, home_team_score: 7, visitor_team_score: 3, ...o });
+  const f = o => { const r = read('nfl', G(o)); return [r.state, r.per, r.brk]; };
+  assert.deepEqual(f({ status: '12/25 - 1:00 PM EST', status_state: 'scheduled' }), ['pre', 0, 0]);
+  assert.deepEqual(f({ status: '2nd Quarter', status_state: 'in_progress' }), ['in', 2, 0]);
+  assert.deepEqual(f({ status: 'Halftime', status_state: 'in_progress' }), ['in', 2, 1]);
+  assert.deepEqual(f({ status: '5:22', status_state: 'in_progress', home_team_q1: 7, home_team_q2: 0, home_team_q3: 0 }), ['in', 3, 0]);
+  assert.deepEqual(f({ status: 'Final', status_state: 'final' }), ['post', 0, 0]);
+  assert.deepEqual(f({ status: 'x', status_state: 'postponed' }), ['off', 0, 0]);
+});
+test('multiplier and week', () => { assert.equal(mult(0.99), 1.01); assert.equal(mult(0.5), 2); assert.equal(mult(0.62), 1.61); assert.equal(week(Date.parse('2026-12-25T13:00Z')), '2026-12-21'); assert.equal(week(Date.parse('2026-12-28T05:00Z')), '2026-12-21'); assert.equal(week(Date.parse('2026-12-28T07:00Z')), '2026-12-28'); });
