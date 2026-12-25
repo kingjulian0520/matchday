@@ -1,7 +1,7 @@
 {
  "name": "Matchday live scores",
  "short_name": "Matchday",
- "start_url": "./#scores/fav",
+ "start_url": "./",
  "scope": "./",
  "display": "standalone",
  "background_color": "#c43610",

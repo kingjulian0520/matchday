@@ -619,6 +619,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
  else if('retry'in d)run(true);
  else if(d.golg){const[s,l]=d.golg.split('|');league[s]=l;location.hash='scores/'+s}});
 document.addEventListener('change',e=>{const t=e.target;if(t.id=='date'&&t.value){date=t.value;allD=null;centre=true;run(true)}if(t.id=='lgsel'){league[R.a[0]]=t.value;if(allD)allD={a:allD.a,b:add(allD.a,stepOf(R.a[0])-1)};run(true)}if(t.id=='season'){R.a[R.v=='team'?3:2]=t.value;run(true)}});
+/* Icons added earlier start on Favorites: a fresh launch goes to Scores instead */
+if(location.hash=='#scores/fav')history.replaceState(null,'','#scores/'+home());
 nav();
 if(location.protocol!='file:')loadMe().then(()=>{if(R.v=='play'&&!R.a[0])run();mySub().then(x=>{if(x&&Date.now()-store('synced',0)>6*36e5)syncAlerts()})});
 </script></body></html>
