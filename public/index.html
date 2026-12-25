@@ -176,7 +176,7 @@ function row(g){
  const k=g.sp+g.id,now=g.h.sc+'-'+g.a.sc,was=prev.get(k),hot=g.state=='in'&&was!=null&&was!=now;if(g.id){prev.set(k,now);if(hot&&(g.sp=='soccer'||isFT(g.sp,g.h.id)||isFT(g.sp,g.a.id)))toast(`${g.sp=='soccer'?'Goal! ':''}${g.h.n} ${g.h.sc}-${g.a.sc} ${g.a.n}`)}
  const t=s=>`<div class="t ${lose(s)}">${img(s.logo)}<span>${s.rank&&s.rank<26?s.rank+' ':''}${esc(s.n)}</span></div>`;
  const tag=g.ext?'div':'a';
- return `<${tag} class="g ${hot?'flash':''}" ${g.ext?'':`href="#game/${g.sp}/${g.lg}/${g.id}"`}><div>${t(g.h)}${t(g.a)}${g.sub?`<div class="small mute" style="margin-top:6px">${esc(g.sub)}</div>`:''}</div><div class="s num"><div class="${lose(g.h)}">${val(g.h)||'&nbsp;'}</div><div class="${lose(g.a)}">${val(g.a)||'&nbsp;'}</div></div><div class="w">${when(g)}</div></${tag}>`}
+ return `<${tag} class="g ${hot?'flash':''}" ${g.ext?'':`href="#game/${g.sp}/${g.lg}/${g.id}"`}><div>${t(g.h)}${t(g.a)}${g.sub?`<div class="small mute" style="margin-top:6px">${esc(g.sub)}</div>`:''}${g.ext?'<div class="small mute" style="margin-top:6px">Score only</div>':''}</div><div class="s num"><div class="${lose(g.h)}">${val(g.h)||'&nbsp;'}</div><div class="${lose(g.a)}">${val(g.a)||'&nbsp;'}</div></div><div class="w">${when(g)}</div></${tag}>`}
 const TOP=['eng.1','esp.1','ita.1','ger.1','fra.1','uefa.champions','uefa.europa','usa.1','mex.1','nba','nbl','wnba'];
 function groups(L){
  if(liveOnly)L=L.filter(g=>g.state=='in');
@@ -204,7 +204,7 @@ async function manyDays(sp,l){const T=today(),old=d=>d<T?21600:d==T?8:1800,col=x
  const ls=sp=='soccer'?[l||'all']:sp=='football'?['nfl']:l?[l]:sp=='tennis'?['atp','wta']:['nba','nbl','mens-college-basketball'];
  return(await many(ls.map(one))).map(g=>{g.dk=iso(Z(g.date));g.grp=`${g.dk==T?'Today':day(g.dk).toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'})}, ${sp=='tennis'?g.grp:g.ln||'NFL'}`;return g}).filter(g=>g.dk>=allD.a&&g.dk<=allD.b).sort((x,y)=>x.dk.localeCompare(y.dk))}
 const tools=x=>`<div class="bar1"><label class="cal"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10H21M8 2V7M16 2V7"/></svg><input type="date" id="date" value="${date}" aria-label="Pick a date"></label><button class="btn" data-live aria-pressed="${liveOnly}">Live</button>${/mma|fav/.test(R.a[0])?'':`<button class="btn" data-alld aria-pressed="${!!allD}">All dates</button>`}${x||''}</div>`;
-function lgSel(sp){if(!LG[sp]||sp=='football')return'';const l=league[sp]||'';return `<select id="lgsel" aria-label="League"><option value="">All leagues</option>${LG[sp].map(x=>`<option value="${x[0]}" ${x[0]==l?'selected':''}>${isFL(sp,x[0])?'★ ':''}${esc(x[1])}</option>`).join('')}</select>${l?starL(sp,l,lname(sp,l)):''}`}
+function lgSel(sp){if(!LG[sp]||sp=='football')return'';const l=league[sp]||'';return `<select id="lgsel" aria-label="League"><option value="">All leagues</option>${[...LG[sp]].sort((a,b)=>a[1].localeCompare(b[1],'en',{sensitivity:'base',numeric:true})).map(x=>`<option value="${x[0]}" ${x[0]==l?'selected':''}>${isFL(sp,x[0])?'★ ':''}${esc(x[1])}</option>`).join('')}</select>${l?starL(sp,l,lname(sp,l)):''}`}
 async function vScores(sp){
  const bar=dateBar()+tools(lgSel(sp));let L,h='';
  if(sp=='boxing')return await vBoxing();
