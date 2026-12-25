@@ -8,5 +8,5 @@
   "durable_objects": { "bindings": [{ "name": "ALERTS", "class_name": "Alerts" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Alerts"] }],
   "triggers": { "crons": ["* * * * *"] },
-  "vars": { "BDL": "https://api.balldontlie.io/" }
+  "vars": { "BDL": "https://api.balldontlie.io/", "BB": "https://boxerbook.com/", "FD": "https://api.football-data.org/", "OP": "https://api.oddspapi.io/" }
 }

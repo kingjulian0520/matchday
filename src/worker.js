@@ -3,11 +3,12 @@ import { wants } from './rules.js';
 import { newKeys, send } from './push.js';
 import * as scores from './scores.js';
 import * as jb from './play.js';
+import * as more from './more.js';
 
 const MAX_PHONES = 60;
 const PUSH_HOSTS = /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
 const json = (x, status = 200, h = {}) => Response.json(x, { status, headers: { 'cache-control': 'no-store', ...h } });
-const PLAY = ['me', 'games', 'join', 'login', 'out', 'symbols', 'remove', 'sync', 'bet', 'parlay', 'cancel', 'club', 'edit', 'enter', 'leave', 'board', 'history'];
+const PLAY = ['me', 'games', 'join', 'login', 'out', 'symbols', 'remove', 'sync', 'bet', 'parlay', 'cancel', 'club', 'edit', 'enter', 'leave', 'board', 'history', 'top', 'hide'];
 
 export default {
   async fetch(req, env) {
@@ -36,10 +37,10 @@ export default {
 };
 
 export class Alerts extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.kv = ctx.storage; this.sql = ctx.storage.sql; scores.schema(this.sql); jb.schema(this.sql); }
+  constructor(ctx, env) { super(ctx, env); this.kv = ctx.storage; this.sql = ctx.storage.sql; scores.schema(this.sql); more.schema(this.sql); jb.schema(this.sql); }
   async keys() { let k = await this.kv.get('keys'); if (!k) { k = await newKeys(); await this.kv.put('keys', k); } return k; }
   async phones() { return [...(await this.kv.list({ prefix: 'phone:' })).values()]; }
-  async status() { const s = (await this.kv.get('src')) || {}; return { key: (await this.keys()).pub, last: (await this.kv.get('last')) || 0, connected: !!this.env.BDL_KEY, ok: s.ok || 0, err: s.err || '', nfl: s.nfl, nba: s.nba, games: this.sql.exec('SELECT COUNT(*) c FROM games').one().c }; }
+  async status() { const s = (await this.kv.get('src')) || {}; return { key: (await this.keys()).pub, last: (await this.kv.get('last')) || 0, connected: !!this.env.BDL_KEY, ok: s.ok || 0, err: s.err || '', nfl: s.nfl, nba: s.nba, more: Object.fromEntries(Object.entries((await this.kv.get('more')) || {}).map(([k, v]) => [k, { ok: v.ok || 0, err: v.err || '', used: v.n }])), keys: { soccer: !!this.env.FD_KEY, op: !!this.env.OP_KEY }, sports: this.sql.exec("SELECT lg,COUNT(*) c FROM games WHERE state='pre' AND start>? AND p IS NOT NULL GROUP BY lg", Date.now()).toArray(), games: this.sql.exec('SELECT COUNT(*) c FROM games').one().c }; }
   play(path, body, token, ip) { return jb.play({ sql: this.sql, kv: this.kv, path, body, token, ip }); }
 
   async save(sub, p, origin, token) {
@@ -83,8 +84,10 @@ export class Alerts extends DurableObject {
     if (this.env.BDL_KEY) {
       const { news } = await scores.refresh(this.sql, this.kv, this.env, now);
       for (const { c, g } of news) for (const p of phones) if (wants(p.prefs, g) && (c.kind !== 'start' || p.prefs.start)) await this.push(p, { title: c.title, body: c.body, url: `/#scores/${g.sport}`, tag: g.key });
-      for (const b of jb.settle(this.sql)) for (const p of phones) if (p.uid === b.uid) await this.push(p, { title: b.st === 'won' ? `You won ${b.pay} JB` : b.st === 'lost' ? `You lost ${b.stake} JB` : `${b.stake} JB returned`, body: b.k === 'parlay' ? `${b.pick}: ${b.vs}` : `${b.pick} over ${b.vs}`, url: '/#profile', tag: 'bet' + b.id });
     }
+    // 3. Other sports, then pay out every pick that is over
+    await more.refresh(this.sql, this.kv, this.env, now);
+    for (const b of jb.settle(this.sql)) for (const p of phones) if (p.uid === b.uid) await this.push(p, { title: b.st === 'won' ? `You won ${b.pay} JB` : b.st === 'lost' ? `You lost ${b.stake} JB` : `${b.stake} JB returned`, body: b.k === 'parlay' ? `${b.pick}: ${b.vs}` : `${b.pick} over ${b.vs}`, url: '/#profile', tag: 'bet' + b.id });
     await this.kv.put('last', now);
   }
 }
