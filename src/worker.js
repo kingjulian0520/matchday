@@ -7,7 +7,7 @@ import * as jb from './play.js';
 const MAX_PHONES = 60;
 const PUSH_HOSTS = /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
 const json = (x, status = 200, h = {}) => Response.json(x, { status, headers: { 'cache-control': 'no-store', ...h } });
-const PLAY = ['me', 'games', 'join', 'login', 'out', 'symbols', 'remove', 'sync', 'bet', 'cancel', 'club', 'enter', 'leave', 'board'];
+const PLAY = ['me', 'games', 'join', 'login', 'out', 'symbols', 'remove', 'sync', 'bet', 'parlay', 'cancel', 'club', 'edit', 'enter', 'leave', 'board', 'history'];
 
 export default {
   async fetch(req, env) {
@@ -83,7 +83,7 @@ export class Alerts extends DurableObject {
     if (this.env.BDL_KEY) {
       const { news } = await scores.refresh(this.sql, this.kv, this.env, now);
       for (const { c, g } of news) for (const p of phones) if (wants(p.prefs, g) && (c.kind !== 'start' || p.prefs.start)) await this.push(p, { title: c.title, body: c.body, url: `/#scores/${g.sport}`, tag: g.key });
-      for (const b of jb.settle(this.sql)) for (const p of phones) if (p.uid === b.uid) await this.push(p, { title: b.st === 'won' ? `You won ${b.pay} JB` : b.st === 'lost' ? `You lost ${b.stake} JB` : `${b.stake} JB returned`, body: `${b.pick} over ${b.vs}`, url: '/#play', tag: 'bet' + b.id });
+      for (const b of jb.settle(this.sql)) for (const p of phones) if (p.uid === b.uid) await this.push(p, { title: b.st === 'won' ? `You won ${b.pay} JB` : b.st === 'lost' ? `You lost ${b.stake} JB` : `${b.stake} JB returned`, body: b.k === 'parlay' ? `${b.pick}: ${b.vs}` : `${b.pick} over ${b.vs}`, url: '/#profile', tag: 'bet' + b.id });
     }
     await this.kv.put('last', now);
   }

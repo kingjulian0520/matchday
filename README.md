@@ -1,6 +1,6 @@
 # Matchday
 
-Scores, lineups, standings, head to head and predictions for soccer, basketball, NFL, tennis, MMA and boxing, plus phone alerts and a play-money pick-the-winner game (Julian Bucks: no cash value, nothing to buy or win).
+Scores, lineups, standings, head to head and predictions for soccer, basketball, NFL, tennis, MMA and boxing, plus phone alerts and a play-money pick-the-winner game with parlays and friend groups (Julian Bucks: 50 a week that carry over, no cash value, nothing to buy or win).
 
 - `public/` is the website. No build step.
 - `src/worker.js` runs once a minute: hour-before alerts, NFL and NBA quarter alerts, pick results.

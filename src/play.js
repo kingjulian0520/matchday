@@ -1,7 +1,7 @@
 // Accounts, friend groups and Julian Bucks (JB). JB are pretend: they cannot be bought, sold or cashed out.
 import { chances, mult } from './scores.js';
 
-export const WEEKLY = 50;
+export const WEEKLY = 50, LEGS = 8;
 const SYMBOLS = ['star', 'bolt', 'heart', 'moon', 'crown'], enc = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const rnd = n => hex(crypto.getRandomValues(new Uint8Array(n)));
@@ -10,14 +10,21 @@ const need = (ok, msg) => { if (!ok) throw new Oops(msg); };
 // Weeks start on Monday, Chicago time.
 export function week(now) { const d = new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(now) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); }
 
-export const schema = sql => sql.exec(`
+export const ICONS = ['🏆', '🔥', '🐐', '👑', '⚡', '🎯', '💎', '🚀', '🦁', '🦈', '🏈', '🏀'], COLORS = ['ink', 'red', 'orange', 'green', 'teal', 'blue', 'purple', 'pink'];
+export const schema = sql => { sql.exec(`
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, key TEXT UNIQUE, name TEXT, pin TEXT, salt TEXT, fails INT DEFAULT 0, lock INT DEFAULT 0, made INT, data TEXT DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS sessions(h TEXT PRIMARY KEY, uid INT, made INT);
 CREATE TABLE IF NOT EXISTS clubs(id INTEGER PRIMARY KEY, name TEXT, code TEXT UNIQUE, lg TEXT, made INT);
 CREATE TABLE IF NOT EXISTS members(gid INT, uid INT, PRIMARY KEY(gid, uid));
 CREATE TABLE IF NOT EXISTS bets(id INTEGER PRIMARY KEY, uid INT, wk TEXT, k TEXT, lg TEXT, side TEXT, pick TEXT, vs TEXT, start INT, stake INT, p REAL, m REAL, st TEXT DEFAULT 'open', pay REAL DEFAULT 0, made INT);
 CREATE INDEX IF NOT EXISTS b1 ON bets(uid, wk); CREATE INDEX IF NOT EXISTS b2 ON bets(st, k);
+CREATE TABLE IF NOT EXISTS legs(id INTEGER PRIMARY KEY, bid INT, k TEXT, lg TEXT, side TEXT, pick TEXT, vs TEXT, start INT, m REAL, st TEXT DEFAULT 'open');
+CREATE INDEX IF NOT EXISTS l1 ON legs(bid);
 CREATE TABLE IF NOT EXISTS joins(ip TEXT, day TEXT, n INT, PRIMARY KEY(ip, day));`);
+  // base: 0 counts everyone's whole record, otherwise only games that start after that time count.
+  const has = sql.exec('PRAGMA table_info(clubs)').toArray().map(c => c.name);
+  for (const [c, t] of [['icon', "TEXT DEFAULT '🏆'"], ['color', "TEXT DEFAULT 'ink'"], ['base', 'INT DEFAULT 0']]) if (!has.includes(c)) sql.exec(`ALTER TABLE clubs ADD COLUMN ${c} ${t}`);
+};
 
 async function mac(kv, text) {
   let s = await kv.get('secret'); if (!s) { s = rnd(32); await kv.put('secret', s); }
@@ -33,12 +40,18 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
   const wk = week(now), th = token ? await mac(kv, 's' + token) : '';
   const me = th ? one('SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.h=?', th) : null;
   const signIn = async uid => { const t = rnd(32); run('INSERT INTO sessions VALUES(?,?,?)', await mac(kv, 's' + t), uid, now); return t; };
-  const left = uid => WEEKLY - (one("SELECT SUM(stake) s FROM bets WHERE uid=? AND wk=? AND st!='void'", uid, wk).s || 0);
+  // 50 JB for every week since the account was made (the first week counts), plus everything won, minus everything staked. Nothing expires.
+  const left = uid => { const weeks = Math.round((Date.parse(wk) - Date.parse(week(one('SELECT made FROM users WHERE id=?', uid).made))) / 6048e5) + 1;
+    return r2(WEEKLY * Math.max(1, weeks) + one("SELECT COALESCE(SUM(pay-stake),0) v FROM bets WHERE uid=? AND st!='void'", uid).v); };
   const profit = "COALESCE(SUM(CASE st WHEN 'won' THEN pay-stake WHEN 'lost' THEN -stake ELSE 0 END),0)";
+  // Whoever has been in the group longest runs it: the person who made it, then the next in line if they leave.
+  const legsOf = id => all('SELECT pick,vs,lg,start,m,st FROM legs WHERE bid=? ORDER BY start,id', id);
+  const owner = '(SELECT uid FROM members WHERE gid=c.id ORDER BY rowid LIMIT 1)';
   const mine = () => { const u = one('SELECT * FROM users WHERE id=?', me.id);
     return { user: { name: u.name, left: left(u.id), week: r2(one(`SELECT ${profit} v FROM bets WHERE uid=? AND wk=?`, u.id, wk).v), total: r2(one(`SELECT ${profit} v FROM bets WHERE uid=?`, u.id).v) }, data: JSON.parse(u.data),
-      bets: all("SELECT b.id,b.k,b.lg,b.pick,b.vs,b.start,b.stake,b.m,b.st,b.pay,g.hs,g.aws,g.h FROM bets b LEFT JOIN games g ON g.k=b.k WHERE uid=? AND st!='void' ORDER BY (st='open') DESC, b.start DESC LIMIT 40", u.id),
-      groups: all('SELECT c.id,c.name,c.code,c.lg,(SELECT COUNT(*) FROM members WHERE gid=c.id) n FROM clubs c JOIN members m ON m.gid=c.id WHERE m.uid=? ORDER BY c.id', u.id) }; };
+      bets: all("SELECT b.id,b.k,b.lg,b.pick,b.vs,b.start,b.stake,b.m,b.st,b.pay,g.hs,g.aws,g.h FROM bets b LEFT JOIN games g ON g.k=b.k WHERE uid=? AND st!='void' ORDER BY (st='open') DESC, b.start DESC LIMIT 40", u.id).map(b => b.k === 'parlay' ? { ...b, legs: legsOf(b.id) } : b),
+      groups: all(`SELECT c.id,c.name,c.code,c.lg,c.icon,c.color,c.base,(SELECT COUNT(*) FROM members WHERE gid=c.id) n,${owner}=m.uid own FROM clubs c JOIN members m ON m.gid=c.id WHERE m.uid=? ORDER BY c.id`, u.id) }; };
+  const look = () => { const name = String(body.name ?? '').trim().slice(0, 24); need(name.length > 1, 'Give the group a name.'); return [name, ['nfl', 'nba'].includes(body.lg) ? body.lg : 'all', ICONS.includes(body.icon) ? body.icon : ICONS[0], COLORS.includes(body.color) ? body.color : COLORS[0]]; };
   try {
     if (path === 'me') return { data: me ? mine() : { user: null } };
     if (path === 'games') {
@@ -62,31 +75,56 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
     need(me, 'Sign in first.');
     if (path === 'out') { run('DELETE FROM sessions WHERE h=?', th); return { data: { ok: true }, cookie: '' }; }
     if (path === 'symbols') { const pin = pinOf(body.symbols), salt = rnd(16); run('UPDATE users SET pin=?, salt=? WHERE id=?', await mac(kv, salt + pin), salt, me.id); run('DELETE FROM sessions WHERE uid=? AND h!=?', me.id, th); return { data: { ok: true } }; }
-    if (path === 'remove') { for (const t of ['sessions', 'members', 'bets']) run(`DELETE FROM ${t} WHERE uid=?`, me.id); run('DELETE FROM users WHERE id=?', me.id); return { data: { ok: true }, cookie: '' }; }
-    if (path === 'sync') { const d = JSON.stringify({ prefs: body.prefs, teams: (body.teams || []).slice(0, 100), leagues: (body.leagues || []).slice(0, 50) }); need(d.length < 40000, 'Too many favorites to save.'); if (d !== me.data) run('UPDATE users SET data=? WHERE id=?', d, me.id); return { data: { ok: true } }; }
-    if (path === 'bet') {
-      const g = one('SELECT * FROM games WHERE k=?', String(body.k)), stake = Number(body.stake), home = body.side === 'h';
-      need(g && ['h', 'a'].includes(body.side), 'That game is not available.'); need(g.state === 'pre' && g.start > now, 'That game has already started.');
-      need(Number.isInteger(stake) && stake >= 1, 'Bet a whole number of JB.'); need(stake <= left(me.id), `You have ${left(me.id)} JB left this week.`);
-      need(!one("SELECT 1 FROM bets WHERE uid=? AND k=? AND st='open'", me.id, g.k), 'You already picked this game. Cancel that pick to change it.');
-      const p = chances(sql, g.lg, now)(g.h, g.a); need(p != null, 'No odds for that game yet.'); const q = r2(home ? p : 1 - p);
-      run('INSERT INTO bets(uid,wk,k,lg,side,pick,vs,start,stake,p,m,made) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)', me.id, wk, g.k, g.lg, body.side, home ? g.h : g.a, home ? g.a : g.h, g.start, stake, q, mult(q), now);
+    if (path === 'remove') { run('DELETE FROM legs WHERE bid IN (SELECT id FROM bets WHERE uid=?)', me.id); for (const t of ['sessions', 'members', 'bets']) run(`DELETE FROM ${t} WHERE uid=?`, me.id); run('DELETE FROM users WHERE id=?', me.id); return { data: { ok: true }, cookie: '' }; }
+    if (path === 'sync') { const d = JSON.stringify({ prefs: body.prefs, teams: (body.teams || []).slice(0, 100), leagues: (body.leagues || []).slice(0, 50), tabs: (Array.isArray(body.tabs) ? body.tabs : []).filter(x => typeof x === 'string').slice(0, 8) }); need(d.length < 40000, 'Too many favorites to save.'); if (d !== me.data) run('UPDATE users SET data=? WHERE id=?', d, me.id); return { data: { ok: true } }; }
+    // The server looks up the game and works out the odds itself, so a page cannot send its own.
+    const pickOf = (k, side) => {
+      const g = one('SELECT * FROM games WHERE k=?', String(k)), home = side === 'h';
+      need(g && ['h', 'a'].includes(side), 'That game is not available.'); need(g.state === 'pre' && g.start > now, `${g.a} at ${g.h} has already started.`);
+      const p = (odds[g.lg] ??= chances(sql, g.lg, now))(g.h, g.a); need(p != null, 'No odds for that game yet.');
+      const q = r2(home ? p : 1 - p); return { k: g.k, lg: g.lg, side, pick: home ? g.h : g.a, vs: home ? g.a : g.h, start: g.start, p: q, m: mult(q) };
+    }, odds = {};
+    const stakeOf = () => { const n = Number(body.stake), l = left(me.id); need(Number.isInteger(n) && n >= 1, 'Bet a whole number of JB.'); need(n <= l, `You have ${l} JB.`); return n; };
+    const place = (b, stake) => one('INSERT INTO bets(uid,wk,k,lg,side,pick,vs,start,stake,p,m,made) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id', me.id, wk, b.k, b.lg, b.side, b.pick, b.vs, b.start, stake, b.p, b.m, now).id;
+    if (path === 'parlay') {
+      const L = Array.isArray(body.legs) ? body.legs : []; need(L.length >= 2, 'A parlay needs at least 2 picks.'); need(L.length <= LEGS, `A parlay can have ${LEGS} picks at most.`);
+      need(new Set(L.map(x => String(x?.k))).size === L.length, 'Pick each game only once.');
+      const legs = L.map(x => pickOf(x?.k, x?.side)).sort((a, b) => a.start - b.start), stake = stakeOf(), lgs = new Set(legs.map(l => l.lg));
+      const id = place({ k: 'parlay', lg: lgs.size === 1 ? legs[0].lg : 'mix', side: '', pick: `${legs.length}-pick parlay`, vs: legs.map(l => l.pick).join(', '), start: legs[0].start, p: legs.reduce((t, l) => t * l.p, 1), m: r2(legs.reduce((t, l) => t * l.m, 1)) }, stake);
+      for (const l of legs) run('INSERT INTO legs(bid,k,lg,side,pick,vs,start,m) VALUES(?,?,?,?,?,?,?,?)', id, l.k, l.lg, l.side, l.pick, l.vs, l.start, l.m);
       return { data: mine() };
     }
-    if (path === 'cancel') { const b = one("SELECT b.*,g.state gs,g.start gt FROM bets b LEFT JOIN games g ON g.k=b.k WHERE b.id=? AND b.uid=? AND b.st='open'", Number(body.id) || 0, me.id); need(b, 'That pick is gone.'); need(b.start > now && (b.gt ?? 0) > now && b.gs === 'pre', 'The game has started, so this pick is locked.'); run("UPDATE bets SET st='void' WHERE id=?", b.id); return { data: mine() }; }
+    if (path === 'bet') {
+      const b = pickOf(body.k, body.side), stake = stakeOf();
+      need(!one("SELECT 1 FROM bets WHERE uid=? AND k=? AND st='open'", me.id, b.k), 'You already picked this game. Cancel that pick to change it.');
+      place(b, stake);
+      return { data: mine() };
+    }
+    if (path === 'cancel') { const b = one("SELECT b.*,g.state gs,g.start gt FROM bets b LEFT JOIN games g ON g.k=b.k WHERE b.id=? AND b.uid=? AND b.st='open'", Number(body.id) || 0, me.id); need(b, 'That pick is gone.');
+      const early = b.k === 'parlay' ? !one("SELECT 1 FROM legs l LEFT JOIN games g ON g.k=l.k WHERE l.bid=? AND (l.start<=? OR g.k IS NULL OR g.start<=? OR g.state!='pre')", b.id, now, now) : b.start > now && (b.gt ?? 0) > now && b.gs === 'pre';
+      need(early, b.k === 'parlay' ? 'The first game has started, so this parlay is locked.' : 'The game has started, so this pick is locked.'); run("UPDATE bets SET st='void' WHERE id=?", b.id); return { data: mine() }; }
     if (path === 'club') {
-      const name = String(body.name ?? '').trim().slice(0, 24), lg = ['nfl', 'nba'].includes(body.lg) ? body.lg : 'all'; need(name.length > 1, 'Give the group a name.'); need(one('SELECT COUNT(*) c FROM members WHERE uid=?', me.id).c < 10, 'You can be in 10 groups at most.');
-      const code = [...crypto.getRandomValues(new Uint8Array(6))].map(x => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[x % 31]).join(''), id = one('INSERT INTO clubs(name,code,lg,made) VALUES(?,?,?,?) RETURNING id', name, code, lg, now).id;
+      const l = look(); need(one('SELECT COUNT(*) c FROM members WHERE uid=?', me.id).c < 10, 'You can be in 10 groups at most.');
+      const code = [...crypto.getRandomValues(new Uint8Array(6))].map(x => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[x % 31]).join(''), id = one('INSERT INTO clubs(name,lg,icon,color,code,base,made) VALUES(?,?,?,?,?,?,?) RETURNING id', ...l, code, body.from === 'now' ? now : 0, now).id;
       run('INSERT INTO members VALUES(?,?)', id, me.id); return { data: mine() };
+    }
+    if (path === 'edit') {
+      const c = one(`SELECT c.*,${owner} own FROM clubs c WHERE c.id=?`, Number(body.id) || 0); need(c && c.own === me.id, 'Only the person who runs the group can change it.');
+      run('UPDATE clubs SET name=?,lg=?,icon=?,color=?,base=? WHERE id=?', ...look(), body.from === 'now' ? now : body.from === 'all' ? 0 : c.base, c.id); return { data: mine() };
     }
     if (path === 'enter') { const c = one('SELECT * FROM clubs WHERE code=?', String(body.code ?? '').trim().toUpperCase()); need(c, 'No group has that code.'); need(one('SELECT COUNT(*) c FROM members WHERE gid=?', c.id).c < 50, 'That group is full.'); need(one('SELECT COUNT(*) c FROM members WHERE uid=?', me.id).c < 10, 'You can be in 10 groups at most.'); run('INSERT OR IGNORE INTO members VALUES(?,?)', c.id, me.id); return { data: mine() }; }
     if (path === 'leave') { run('DELETE FROM members WHERE gid=? AND uid=?', Number(body.id) || 0, me.id); run('DELETE FROM clubs WHERE id NOT IN (SELECT gid FROM members)'); return { data: mine() }; }
+    // Every finished pick with the day it was decided, for the calendar. A lost parlay counts on the day its first losing game was played.
+    if (path === 'history') return { data: { days: all(`SELECT pick,vs,k,stake,m,st,CASE WHEN st='won' THEN pay-stake ELSE -stake END v,
+      CASE WHEN k='parlay' THEN COALESCE((SELECT MIN(start) FROM legs WHERE bid=b.id AND st='lost'),(SELECT MAX(start) FROM legs WHERE bid=b.id AND st='won'),start) ELSE start END t
+      FROM bets b WHERE uid=? AND st IN('won','lost') ORDER BY t DESC LIMIT 3000`, me.id).map(x => ({ ...x, v: r2(x.v) })) } };
     if (path === 'board') {
-      const id = Number(body.id) || 0, c = one('SELECT c.* FROM clubs c JOIN members m ON m.gid=c.id WHERE c.id=? AND m.uid=?', id, me.id); need(c, 'You are not in that group.');
-      const lg = c.lg !== 'all' ? c.lg : ['nfl', 'nba'].includes(body.lg) ? body.lg : '', cond = `b.uid=u.id${lg ? ` AND b.lg='${lg}'` : ''}${body.span === 'all' ? '' : ` AND b.wk='${wk}'`}`;
-      return { data: { club: { id: c.id, name: c.name, code: c.code, lg: c.lg }, rows: all(`SELECT u.name, u.id=? me, ${profit} v, COALESCE(SUM(st='won'),0) w, COALESCE(SUM(st='lost'),0) l, COALESCE(SUM(st='open'),0) o FROM members m JOIN users u ON u.id=m.uid LEFT JOIN bets b ON ${cond} WHERE m.gid=? GROUP BY u.id ORDER BY v DESC, w DESC, u.name`, me.id, id).map(x => ({ ...x, v: r2(x.v) })),
+      const id = Number(body.id) || 0, c = one(`SELECT c.*,${owner}=m.uid own FROM clubs c JOIN members m ON m.gid=c.id WHERE c.id=? AND m.uid=?`, id, me.id); need(c, 'You are not in that group.');
+      const lg = c.lg !== 'all' ? c.lg : ['nfl', 'nba'].includes(body.lg) ? body.lg : '', cond = `b.uid=u.id AND b.start>=${Number(c.base) || 0}${lg ? ` AND b.lg='${lg}'` : ''}${body.span === 'all' ? '' : ` AND b.wk='${wk}'`}`;
+      return { data: { club: { id: c.id, name: c.name, code: c.code, lg: c.lg, icon: c.icon, color: c.color, base: c.base, own: c.own }, rows: all(`SELECT u.name, u.id=? me, ${profit} v, COALESCE(SUM(st='won'),0) w, COALESCE(SUM(st='lost'),0) l, COALESCE(SUM(st='open'),0) o FROM members m JOIN users u ON u.id=m.uid LEFT JOIN bets b ON ${cond} WHERE m.gid=? GROUP BY u.id ORDER BY v DESC, w DESC, u.name`, me.id, id).map(x => ({ ...x, v: r2(x.v) })),
         // Friends' picks stay hidden until the game starts.
-        picks: all(`SELECT u.name,b.pick,b.vs,b.stake,b.m,b.st,b.pay,b.start FROM bets b JOIN members m ON m.uid=b.uid JOIN users u ON u.id=b.uid WHERE m.gid=? AND b.st!='void' AND b.start<=? ${lg ? `AND b.lg='${lg}'` : ''} ORDER BY b.start DESC LIMIT 30`, id, now) } };
+        picks: all(`SELECT u.name,b.id,b.k,b.pick,b.vs,b.stake,b.m,b.st,b.pay,b.start FROM bets b JOIN members m ON m.uid=b.uid JOIN users u ON u.id=b.uid WHERE m.gid=? AND b.st!='void' AND b.start<=? AND b.start>=${Number(c.base) || 0} ${lg ? `AND b.lg='${lg}'` : ''} ORDER BY b.start DESC LIMIT 30`, id, now).map(({ id: i, k, ...b }) => {
+          if (k !== 'parlay') return b; const L = legsOf(i), seen = L.filter(l => l.start <= now); return { ...b, vs: '', legs: seen, more: L.length - seen.length }; }) } };
     }
     return { data: { error: 'Not found' } };
   } catch (e) { if (e instanceof Oops) return { data: { error: e.message } }; throw e; }
@@ -97,6 +135,15 @@ export function settle(sql) {
   for (const b of sql.exec("SELECT b.*,g.hs,g.aws,g.state gs FROM bets b JOIN games g ON g.k=b.k WHERE b.st='open' AND g.state IN('post','off')").toArray()) {
     const st = b.gs === 'off' || b.hs == null || b.hs === b.aws ? 'void' : (b.hs > b.aws) === (b.side === 'h') ? 'won' : 'lost', pay = st === 'won' ? r2(b.stake * b.m) : 0;
     sql.exec('UPDATE bets SET st=?, pay=? WHERE id=?', st, pay, b.id); done.push({ ...b, st, pay });
+  }
+  // Parlays: every pick has to win. A tied or called-off game drops out and the payout shrinks to match.
+  const res = g => g.state === 'off' || g.hs == null || g.hs === g.aws ? 'void' : (g.hs > g.aws) === (g.side === 'h') ? 'won' : 'lost';
+  for (const l of sql.exec("SELECT l.id,l.side,g.hs,g.aws,g.state FROM legs l JOIN bets b ON b.id=l.bid JOIN games g ON g.k=l.k WHERE b.st='open' AND l.st='open' AND g.state IN('post','off')").toArray()) sql.exec('UPDATE legs SET st=? WHERE id=?', res(l), l.id);
+  for (const b of sql.exec("SELECT * FROM bets WHERE st='open' AND k='parlay'").toArray()) {
+    const L = sql.exec('SELECT st,m FROM legs WHERE bid=?', b.id).toArray(), won = L.filter(l => l.st === 'won');
+    const st = L.some(l => l.st === 'lost') ? 'lost' : L.some(l => l.st === 'open') ? '' : won.length ? 'won' : 'void'; if (!st) continue;
+    const m = st === 'won' ? r2(won.reduce((t, l) => t * l.m, 1)) : b.m, pay = st === 'won' ? r2(b.stake * m) : 0;
+    sql.exec('UPDATE bets SET st=?, pay=?, m=? WHERE id=?', st, pay, m, b.id); done.push({ ...b, st, pay, m });
   }
   return done;
 }
