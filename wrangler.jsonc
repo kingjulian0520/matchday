@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "matchday",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "ALERTS", "class_name": "Alerts" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Alerts"] }],
+  "triggers": { "crons": ["* * * * *"] },
+  "vars": { "FEED": "https://site.web.api.espn.com/apis/site/v2/sports/" }
+}

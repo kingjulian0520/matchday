@@ -72,7 +72,7 @@ const id_=s=>String(s??'').replace(/[^\w.-]/g,'');
 const safe=u=>/^https:\/\//.test(u||'')?esc(u):'';
 const img=u=>safe(u)?`<img src="${safe(u)}" alt="" loading="lazy">`:'';
 const W='https://site.web.api.espn.com',S=W+'/apis/site/v2/sports/';
-const SPORTS=[['fav','Favorites'],['soccer','Soccer'],['basketball','Basketball'],['football','NFL'],['tennis','Tennis'],['mma','MMA'],['boxing','Boxing']];
+const SPORTS=[['fav','Favorites'],['soccer','Soccer'],['basketball','Basketball'],['football','NFL'],['tennis','Tennis'],['mma','MMA'],['boxing','Boxing'],['alerts','Alerts']];
 const lname=(sp,l)=>(LG[sp]||[]).find(x=>x[0]==l)?.[1]||'';
 const store=(k,d)=>{try{return JSON.parse(localStorage.getItem('md-'+k))??d}catch{return d}},keep=(k,v)=>{try{localStorage.setItem('md-'+k,JSON.stringify(v))}catch{}};
 let favT=store('teams',[]),favL=store('leagues',[]);
@@ -117,12 +117,12 @@ function norm(e,sp,l){
 function tennis(j,l,d){const o=[];for(const e of A(j.events))for(const g of A(e.groupings).length?e.groupings:[{competitions:e.competitions}])for(const c of A(g.competitions)){
  const n=norm({...e,id:c.id,date:c.date||e.date,competitions:[c]},'tennis',l);if(!n)continue;if(d&&iso(new Date(n.date))!=d&&n.state!='in')continue;
  n.ln=e.name||e.shortName||n.ln;n.sub=[g.grouping?.displayName,c.round?.displayName].filter(Boolean).join(', ');n.grp=n.ln+(g.grouping?.displayName?' - '+g.grouping.displayName:'');o.push(n)}return o}
-function mma(j,l){return A(j.events).flatMap(e=>A(e.competitions).map(c=>{const n=norm({...e,id:c.id,competitions:[c]},'mma',l);if(n){n.grp=`${e.name} - ${dm(e.date)}`;n.sub=[c.type?.text||c.type?.abbreviation,c.format?.regulation?.periods&&c.format.regulation.periods+' rounds'].filter(Boolean).join(', ');n.ev=id_(e.id)}return n}).filter(Boolean).reverse())}
+function mma(j,l){return A(j?.events).flatMap(e=>A(e.competitions).map(c=>{const n=norm({...e,id:c.id,competitions:[c]},'mma',l);if(n){n.grp=`${e.name} - ${dm(e.date)}`;n.sub=[c.type?.text||c.type?.abbreviation,c.format?.regulation?.periods&&c.format.regulation.periods+' rounds'].filter(Boolean).join(', ');n.ev=id_(e.id)}return n}).filter(Boolean).reverse())}
 async function board(sp,l,d){
  const u=`${S}${sp}/${l}/scoreboard?limit=400&dates=`;
  if(sp=='tennis')return tennis(await api(u+cmpct(d),8),l,d);
- if(sp=='mma'){let r=mma(await api(`${u}${cmpct(add(d,-2))}-${cmpct(add(d,30))}`,8),l);return r.length?r:mma(await api(`${S}mma/${l}/scoreboard`,8),l)}
- if(sp=='football'){const w=(day(d).getDay()+4)%7;const j=await api(`${u}${cmpct(add(d,-w))}-${cmpct(add(d,6-w))}`,8);return A(j.events).map(e=>{const n=norm(e,sp,l);if(n)n.grp='NFL - '+new Date(n.date).toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'});return n}).filter(Boolean)}
+ if(sp=='mma'){let r=mma(await soft(api(`${u}${cmpct(add(d,-2))}-${cmpct(add(d,30))}`,8)),l);return r.length?r:mma(await api(`${S}mma/${l}/scoreboard`,8),l)}
+ if(sp=='football'){const w=(day(d).getDay()+4)%7;const j=await soft(api(`${u}${cmpct(add(d,-w))}-${cmpct(add(d,6-w))}`,8))||{events:(await Promise.all([0,1,2,3,4,5,6].map(k=>api(u+cmpct(add(d,k-w)),60)))).flatMap(x=>A(x.events))};return A(j.events).map(e=>{const n=norm(e,sp,l);if(n)n.grp='NFL - '+new Date(n.date).toLocaleDateString([],{weekday:'long',month:'short',day:'numeric'});return n}).filter(Boolean)}
  const j=await api(u+cmpct(d)+(/college/.test(l)?'&groups=50':''),8);return A(j.events).map(e=>norm(e,sp,l)).filter(Boolean)}
 async function worldHoops(d){const j=await api(`https://www.thesportsdb.com/api/v1/json/123/eventsday.php?d=${d}&s=Basketball`,900);
  return A(j.events).filter(e=>!/^(NBA|WNBA|NCAA|Australian NBL)/.test(e.strLeague||'')).map(e=>({id:'',ext:1,sp:'basketball',lg:'',ln:e.strLeague,date:e.strTimestamp?e.strTimestamp+(/[Z+]/.test(e.strTimestamp)?'':'Z'):d,state:e.intHomeScore!=null&&/FT|AOT|Finished/.test(e.strStatus)?'post':/^(NS|Not Started|)$/.test(e.strStatus||'')?'pre':'in',det:e.strStatus||'',h:{n:e.strHomeTeam,logo:e.strHomeTeamBadge,sc:sc(e.intHomeScore),sets:[]},a:{n:e.strAwayTeam,logo:e.strAwayTeamBadge,sc:sc(e.intAwayScore),sets:[]}}))}
@@ -144,7 +144,7 @@ const when=g=>g.state=='pre'?(/POSTPONED|CANCELED|TBD/.test(g.name)?esc(g.det):g
 function row(g){
  const lose=s=>g.state=='post'&&s.win===false&&(g.h.win||g.a.win)?'lose':'',sets=g.sp=='tennis';
  const val=s=>sets?`<span class="sets">${s.sets.map(x=>`<b class="${x[2]===false?'lose':''}">${esc(x[0])}</b>`).join('')}</span>`:g.sp=='mma'?(g.state=='post'?(s.win?'W':''):esc(s.rec)):g.state=='pre'?'':esc(s.sc);
- const k=g.sp+g.id,now=g.h.sc+'-'+g.a.sc,was=prev.get(k),hot=g.state=='in'&&was!=null&&was!=now;if(g.id){prev.set(k,now);if(hot&&(isFT(g.sp,g.h.id)||isFT(g.sp,g.a.id)))notify(`${g.h.n} ${g.h.sc}-${g.a.sc} ${g.a.n}`);if(hot&&(g.sp=='soccer'||isFT(g.sp,g.h.id)||isFT(g.sp,g.a.id)))toast(`${g.sp=='soccer'?'Goal! ':''}${g.h.n} ${g.h.sc}-${g.a.sc} ${g.a.n}`)}
+ const k=g.sp+g.id,now=g.h.sc+'-'+g.a.sc,was=prev.get(k),hot=g.state=='in'&&was!=null&&was!=now;if(g.id){prev.set(k,now);if(hot&&(g.sp=='soccer'||isFT(g.sp,g.h.id)||isFT(g.sp,g.a.id)))toast(`${g.sp=='soccer'?'Goal! ':''}${g.h.n} ${g.h.sc}-${g.a.sc} ${g.a.n}`)}
  const t=s=>`<div class="t ${lose(s)}">${img(s.logo)}<span>${s.rank&&s.rank<26?s.rank+' ':''}${esc(s.n)}</span></div>`;
  const tag=g.ext?'div':'a';
  return `<${tag} class="g ${hot?'flash':''}" ${g.ext?'':`href="#game/${g.sp}/${g.lg}/${g.id}"`}><div class="w">${when(g)}</div><div>${t(g.h)}${t(g.a)}${g.sub||g.venue?`<div class="small mute">${esc([g.sub,g.venue&&g.venue+(g.city?', '+g.city:'')].filter(Boolean).join(' | '))}</div>`:''}</div><div class="s num"><div class="${lose(g.h)}">${val(g.h)||'&nbsp;'}</div><div class="${lose(g.a)}">${val(g.a)||'&nbsp;'}</div></div></${tag}>`}
@@ -159,14 +159,14 @@ function groups(L){
 const dateBar=()=>`<button class="btn" data-day="-1" aria-label="Previous day">‹</button><input type="date" id="date" value="${date}" aria-label="Date"><button class="btn" data-day="1" aria-label="Next day">›</button><button class="btn" data-day="0">Today</button><button class="btn" data-live aria-pressed="${liveOnly}">Live only</button>`;
 function lgSel(sp){if(!LG[sp]||sp=='football')return'';const l=league[sp]||'';return `<select id="lgsel" aria-label="League"><option value="">All leagues</option>${LG[sp].map(x=>`<option value="${x[0]}" ${x[0]==l?'selected':''}>${isFL(sp,x[0])?'★ ':''}${esc(x[1])}</option>`).join('')}</select>${l?starL(sp,l,lname(sp,l)):''}`}
 async function vScores(sp){
- const bar=`<div class="bar1">${dateBar()}${lgSel(sp)}${sp=='fav'?`<button class="btn" data-alerts aria-pressed="${alerts}">Score alerts ${alerts?'on':'off'}</button>`:''}</div>`;let L,h='';
+ const bar=`<div class="bar1">${dateBar()}${lgSel(sp)}</div>`;let L,h='';
  if(sp=='boxing')return bar.replace(/<button class="btn" data-live.*?<\/button>/,'')+await vBoxing();
  if(sp=='fav'){
   if(!favT.length&&!favL.length)return `${bar}<div class="empty"><h2>No favorites yet</h2><p>Tap the star next to any league or on any team page. Their games will show up here.</p><p><a class="btn" href="#scores/soccer">Browse soccer</a> <a class="btn" href="#scores/basketball">Browse basketball</a></p></div>`;
   const need=new Set;for(const f of favT)need.add(f.sp+'|'+(f.sp=='soccer'?'all':f.lg));for(const k of favL)need.add(k);
   L=(await many([...need].map(k=>board(...k.split('|'),date)))).filter(g=>isFT(g.sp,g.h.id)||isFT(g.sp,g.a.id)||isFL(g.sp,g.lg));
   const mine=L.filter(g=>isFT(g.sp,g.h.id)||isFT(g.sp,g.a.id)),rest=L.filter(g=>!mine.includes(g));
-  h=`<section class="lg"><header><h2>Your teams</h2></header>${favT.length?`<div class="bar1" style="margin:10px 0">${favT.map(f=>`<a class="btn" href="#team/${f.sp}/${id_(f.lg)}/${id_(f.id)}">${img(f.logo)}&nbsp;${esc(f.n)}</a>`).join('')}</div>`:''}${mine.filter(g=>!liveOnly||g.state=='in').map(row).join('')||'<p class="empty">None of your teams play on this date.</p>'}</section>`+groups(rest);
+  h=`<section class="lg"><header><h2>Your teams</h2></header>${favT.length?`<div class="bar1" style="margin:10px 0">${favT.map(f=>`<a class="btn" href="${/tennis|mma/.test(f.sp)?'#scores/'+f.sp:`#team/${f.sp}/${id_(f.lg)}/${id_(f.id)}`}">${img(f.logo)}&nbsp;${esc(f.n)}</a>`).join('')}</div>`:''}${mine.filter(g=>!liveOnly||g.state=='in').map(row).join('')||'<p class="empty">None of your teams play on this date.</p>'}</section>`+groups(rest);
  }else{L=await boards(sp,league[sp],date);h=groups(L)}
  live=L.some(g=>g.state=='in');
  return bar+(h||`<div class="empty"><h2>${liveOnly?'Nothing live right now':'No games on this date'}</h2><p>Try another day${league[sp]?' or choose All leagues':''}${liveOnly?' or turn off Live only':''}.</p></div>`)+(sp=='tennis'?`<p class="small mute">ATP and WTA tour events. There is no free live feed for ITF or Challenger events; see <a href="https://www.itftennis.com/">itftennis.com</a> for those.</p>`:'')}
@@ -293,9 +293,9 @@ async function h2h10(){const{g,x}=G;x.h2h='wait';paint();const y0=new Date(g.dat
 
 /* ---------- tennis and fight pages ---------- */
 async function vMatch(sp,l,id){
- const j=await api(sp=='mma'?`${S}mma/${l}/scoreboard?limit=400&dates=${cmpct(add(date,-2))}-${cmpct(add(date,30))}`:`${S}tennis/${l}/scoreboard?limit=400&dates=${cmpct(date)}`,8);
+ const j=await(sp=='mma'?soft:x=>x)(api(sp=='mma'?`${S}mma/${l}/scoreboard?limit=400&dates=${cmpct(add(date,-2))}-${cmpct(add(date,30))}`:`${S}tennis/${l}/scoreboard?limit=400&dates=${cmpct(date)}`,8));
  let L=sp=='mma'?mma(j,l):tennis(j,l),g=L.find(x=>x.id==id);if(!g&&sp=='mma'){L=mma(await api(`${S}mma/${l}/scoreboard`,8),l);g=L.find(x=>x.id==id)}if(!g)throw Error('That match is not on the board for the selected date. Go back and pick its date.');live=g.state=='in';
- const p=y=>`<div>${img(y.logo)}<h2>${esc(y.n)}</h2><p class="mute">${esc(y.rec)}</p></div>`,mid=sp=='tennis'?g.h.sets.map((x,i)=>`${esc(x[0])}-${esc(g.a.sets[i]?.[0]??'')}`).join(' ')||'vs':g.state=='post'?(g.h.win?'W-L':g.a.win?'L-W':'Draw'):'vs';
+ const p=y=>`<div>${img(y.logo)}<h2>${esc(y.n)}</h2><p class="mute">${esc(y.rec)} ${starT(sp,l,y)}</p></div>`,mid=sp=='tennis'?g.h.sets.map((x,i)=>`${esc(x[0])}-${esc(g.a.sets[i]?.[0]??'')}`).join(' ')||'vs':g.state=='post'?(g.h.win?'W-L':g.a.win?'L-W':'Draw'):'vs';
  const top=`<div class="hd">${p(g.h)}<div class="num" style="font-size:clamp(26px,5vw,52px);white-space:normal">${mid}</div>${p(g.a)}</div><div class="info"><p>${g.state=='pre'?`<b>${dmy(g.date)}, ${time(g.date)}</b>`:when(g)}</p><p>${esc(g.grp||g.ln)}</p><p class="mute">${esc([g.sub,g.venue,g.city].filter(Boolean).join(', '))}</p></div>`;
  if(sp=='tennis'){const rk=await soft(api(`${S}tennis/${l}/rankings`,36e2)),K=A(rk?.rankings?.[0]?.ranks),r=y=>K.find(k=>String(k.athlete?.id)==y.id),a=r(g.h),b=r(g.a),pr=a?.points&&b?.points?(()=>{const w=1/(1+(b.points/a.points)**.8);return{p:[w,0,1-w]}})():null,path=y=>L.filter(x=>x.id!=id&&(x.h.id==y.id||x.a.id==y.id)).sort((m,n)=>new Date(n.date)-new Date(m.date)).map(x=>`<a class="li" href="#game/tennis/${l}/${x.id}"><span>${x.state=='post'?`<span class="r ${res(x,y.id)}">${res(x,y.id)}</span>`:''}vs ${esc((x.h.id==y.id?x.a:x.h).n)}</span><span class="mute">${esc(x.sub)}</span></a>`).join('')||'<p class="mute">No other matches here.</p>';
   return top+`<div class="grid">${sec('Rankings',a||b?`<div class="cmp"><div><b>${a?.current??'Unranked'}</b><span>World ranking</span><b>${b?.current??'Unranked'}</b></div></div>`+(a&&b?bars('Ranking points',a.points,b.points):''):'<p class="mute">Rankings not available.</p>')}${pr&&g.state!='post'?sec('Prediction',`<p>${esc(pr.p[0]>.5?g.h.n:g.a.n)} to win</p>`+probs('Matchday model',pr,g)+'<p class="small mute">Uses ranking points only. It ignores surface, form and head to head.</p>'):''}${sec('This tournament',`<div class="two stk">${[g.h,g.a].map(y=>`<div><h3>${esc(y.n)}</h3>${path(y)}</div>`).join('')}</div>`,1)}</div>`}
@@ -317,38 +317,55 @@ async function vSearch(q){
  const L=Object.entries(LG).flatMap(([sp,x])=>x.filter(y=>y[1].toLowerCase().includes(q.toLowerCase())).map(y=>`<a class="li" href="${/tennis|mma/.test(sp)?'#scores/'+sp:`#league/${sp}/${y[0]}`}"><span>${esc(y[1])}</span><span class="mute">League</span></a>`));
  return `<h2>Results for "${esc(q)}"</h2>${o.join('')+L.join('')||'<p>Nothing found. Check the spelling or try the full name.</p>'}`}
 
+/* ---------- phone alerts (the watching happens in src/worker.js) ---------- */
+const AK=[['nfl','NFL','Each quarter, halftime and final',1],['nba','Basketball','Each quarter, halftime and final',1],['soccer','Soccer','Half time and full time',0],['tennis','Tennis','Each set and the match',1],['mma','UFC and MMA','Each fight',1]];
+let ap=store('alertprefs',{start:true,mode:{nfl:'all',nba:'mine',soccer:'mine',tennis:'mine',mma:'all'}});
+const post=(p,b)=>fetch('/api/'+p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
+const mySub=async()=>{try{return await(await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription()}catch{return null}};
+const sendPrefs=async sub=>{const r=await post('save',{sub:sub.toJSON(),prefs:{...ap,teams:favT.map(({sp,lg,id})=>({sp,lg,id})),leagues:favL}});if(r.error)throw Error(r.error);return r};
+async function syncAlerts(){const s=await mySub();if(s)sendPrefs(s).catch(e=>console.warn(e))}
+async function vAlerts(){
+ live=false;let st=null;try{const r=await fetch('/api/status');if(r.ok&&/json/.test(r.headers.get('content-type')))st=await r.json()}catch{}
+ if(!st)return '<h2>Alerts</h2><p>Alerts need the Cloudflare version of this site. This copy can only show scores.</p>';
+ const sub=await mySub(),can='PushManager'in self&&'Notification'in self,F=Object.entries(st.feeds),bad=st.blockedUntil>Date.now();
+ return `<h2>Alerts</h2><p>Get a notification when a quarter, half, set or fight ends, even with this closed.</p>${!can?'<p><b>On iPhone, add this site to your Home Screen first.</b> In Safari tap Share, then Add to Home Screen, then open it from the new icon and come back to this page.</p>':`<div class="bar1" style="margin-top:14px">${sub?'<button class="btn" data-al="test">Send a test</button><button class="btn" data-al="off">Turn off</button>':'<button class="btn" data-al="on" aria-pressed="true">Turn on alerts</button>'}</div>`}
+ <div class="grid">${sec('What to send',AK.map(([k,n,d,all])=>`<div class="li" style="align-items:center"><span>${n}<br><span class="mute small">${d}</span></span><select id="al-${k}" data-alk="${k}" aria-label="${n} alerts">${[['off','Off'],['mine','My favorites'],...(all?[['all',k=='nba'?'All NBA games':k=='mma'?'All UFC fights':'All']]:[])].map(o=>`<option value="${o[0]}" ${ap.mode[k]==o[0]?'selected':''}>${o[1]}</option>`).join('')}</select></div>`).join('')+`<label class="li" style="align-items:center;min-height:44px"><span>Also tell me when a game starts</span><input type="checkbox" id="al-start" ${ap.start?'checked':''} style="width:22px;height:22px"></label><p class="small mute" style="margin-top:10px">Favorites are the teams, players and leagues you star. Boxing is not included: no free live source was found.</p>`)}
+ ${sec('Your favorites',(favT.map(f=>`<div class="li"><span>${img(f.logo)} ${esc(f.n)}</span><span class="mute">${esc(SPORTS.find(x=>x[0]==f.sp)?.[1])}</span></div>`).join('')+favL.map(x=>x.split('|')).map(x=>`<div class="li"><span>${esc(lname(...x)||x[1])}</span><span class="mute">League</span></div>`).join(''))||'<p>None yet. Search for a team above and tap its star.</p>')}
+ ${sec('Is it working?',(bad?'<p><b>Paused.</b> The score source is refusing requests from the alert service. It will try again within an hour.</p>':'')+(st.last?`<p>Last check: ${new Date(st.last).toLocaleString()}</p>`:'<p>It starts checking within a minute of turning alerts on.</p>')+F.map(([k,v])=>`<div class="li"><span>${esc(k)}</span><span class="${v.ok?'mute':'live'}">${v.ok?`${v.games} listed, ${v.live} on now`:esc(v.why)}</span></div>`).join(''),1)}</div>`}
+async function alertAct(k,b){b.disabled=true;try{
+ if(k=='on'){const p=await Notification.requestPermission();if(p!='granted')throw Error('Notifications are blocked. Allow them for Matchday in Settings.');const st=await(await fetch('/api/status')).json(),reg=await navigator.serviceWorker.ready,raw=Uint8Array.from(atob(st.key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:raw});await sendPrefs(sub);await post('test',{endpoint:sub.endpoint});toast('Alerts are on. A test should arrive in a moment.')}
+ else{const sub=await mySub();if(k=='test'){const r=await post('test',{endpoint:sub.endpoint});toast(r.ok?'Test sent.':r.error||'The test could not be delivered.')}else{await post('off',{endpoint:sub.endpoint});await sub.unsubscribe();toast('Alerts are off on this device.')}}
+ }catch(e){toast(e.message)}b.disabled=false;run()}
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset?.alk)ap.mode[t.dataset.alk]=t.value;else if(t.id=='al-start')ap.start=t.checked;else return;keep('alertprefs',ap);syncAlerts()});
+
 /* ---------- self test: open #check ---------- */
 async function vCheck(){const d=iso(new Date),n=L=>L.length+' found',T=[['Soccer scores',()=>board('soccer','all',d).then(n)],['Soccer table',()=>table('soccer','eng.1').then(j=>n(flat(j).flatMap(x=>x[1])))],['Soccer team results',()=>sched('soccer','eng.1','359').then(n)],['NBA scores',()=>board('basketball','nba',d).then(n)],['Australian NBL',()=>board('basketball','nbl',d).then(n)],['Other basketball',()=>worldHoops(d).then(n)],['NBA player stats',()=>players('basketball','nba','offensive.avgPoints').then(n)],['NFL scores',()=>board('football','nfl',d).then(n)],['NFL team stats',()=>tstats('football','nfl','12').then(x=>n(x.me))],['NFL player stats',()=>players('football','nfl','receiving.receivingTargets').then(n)],['NFL depth charts',()=>api(S+'football/nfl/teams/12/depthcharts').then(j=>n(A(j.depthchart||j.items)))],['Tennis scores',()=>board('tennis','atp',d).then(n)],['Tennis rankings',()=>api(S+'tennis/atp/rankings').then(j=>n(A(j.rankings?.[0]?.ranks)))],['UFC cards',()=>board('mma','ufc',d).then(n)],['Boxing',()=>api('https://boxerbook.com/v1/schedule?when=30d',21600).then(j=>n(A(j.events)))],['Search',()=>api(W+'/apis/search/v2?limit=5&query=arsenal').then(j=>n(A(j.results)))],['Weather',()=>api('https://api.open-meteo.com/v1/forecast?latitude=41.9&longitude=-87.6&hourly=temperature_2m').then(j=>n(j.hourly.time))]];
  const o=await Promise.all(T.map(async([k,f])=>{try{const v=await f();return[k,v,!v.startsWith('0 ')]}catch(e){return[k,e.message,false]}}));return `<h2>Feed check</h2><p>Zero can be normal when nothing is scheduled today.</p>${o.map(x=>`<div class="li"><span>${x[2]?'Working':'<b class="live">Check</b>'}: ${esc(x[0])}</span><span class="mute">${esc(x[1])}</span></div>`).join('')}`}
 
 /* ---------- running the page ---------- */
-let alerts=store('alerts',false);
-/* Phone alerts for starred teams. They work while the site is open or was just in use; alerts with it fully closed would need a push server. */
-async function notify(t){try{if(!alerts||!('Notification'in self)||Notification.permission!='granted')return;const r=await navigator.serviceWorker?.getRegistration();r?r.showNotification('Matchday',{body:t,icon:'icon-192.png',tag:t}):new Notification('Matchday',{body:t})}catch{}}
-async function setAlerts(){if(alerts)alerts=false;else if(!('Notification'in self))return toast('On iPhone, add this site to your Home Screen first, then open it from there.');else{const p=await Notification.requestPermission();if(p!='granted')return toast('Alerts are blocked for this site in your browser settings.');alerts=true;notify('Alerts are on for your favorite teams.')}keep('alerts',alerts);run()}
 if('serviceWorker'in navigator&&location.protocol=='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 function toast(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').hidden=true,7000)}
 const parse=()=>{const[v,...a]=decodeURIComponent(location.hash.slice(1)||'scores/'+(favT.length||favL.length?'fav':'soccer')).split('/');return{v,a:v=='search'?[a.join('/')]:a.map(id_)}};
-const view=()=>{const{v,a}=R;if(v=='game')return/tennis|mma/.test(a[0])?vMatch(...a):loadGame(...a);if(v=='team')return vTeam(...a);if(v=='league')return vLeague(...a);if(v=='search')return vSearch(a[0]);if(v=='check')return vCheck();return vScores(SPORTS.some(s=>s[0]==a[0])?a[0]:'soccer')};
+const view=()=>{const{v,a}=R;if(v=='game')return/tennis|mma/.test(a[0])?vMatch(...a):loadGame(...a);if(v=='team')return vTeam(...a);if(v=='league')return vLeague(...a);if(v=='search')return vSearch(a[0]);if(v=='check')return vCheck();if(v=='alerts')return vAlerts();return vScores(SPORTS.some(s=>s[0]==a[0])?a[0]:'soccer')};
 function put(h){const m=$('app'),op=[...m.querySelectorAll('details')].map(d=>d.open),sx=[...m.querySelectorAll('.scroll')].map(d=>d.scrollLeft),f=document.activeElement,k=f?.id&&m.contains(f)?'#'+f.id:f?.dataset&&m.contains(f)?['side','day','live','h2h'].filter(x=>x in f.dataset).map(x=>f.dataset[x]?`[data-${x}="${f.dataset[x]}"]`:`[data-${x}]`)[0]:'';
  m.innerHTML=h;[...m.querySelectorAll('details')].forEach((d,i)=>{if(op[i])d.open=true});[...m.querySelectorAll('.scroll')].forEach((d,i)=>{if(sx[i])d.scrollLeft=sx[i]});if(k)m.querySelector(k)?.focus({preventScroll:true})}
 const paint=()=>{if(R.v=='game'&&G)put(gameHTML())};
-function status(){$('statin').textContent=Date.now()<pauseUntil?'The score source asked us to slow down. Trying again in a minute.':lastOK?`Updated ${new Date(lastOK).toLocaleTimeString()}. ${live?'Live: checking every 10 seconds.':'Checking every minute.'}`:'Loading scores'}
+function status(){$('statin').textContent=Date.now()<pauseUntil?'The score source asked us to slow down. Trying again in a minute.':lastOK?`Updated ${new Date(lastOK).toLocaleTimeString()}. ${live?'Refreshes every minute while games are on.':'Refreshes every 5 minutes.'}`:'Loading scores'}
 async function run(fresh){
  clearTimeout(timer);const n=++seq;if(fresh){live=false;$('app').innerHTML='<p class="empty mute">Loading</p>'}
  try{const h=await view();if(n!=seq)return;put(h)}
  catch(e){if(n!=seq)return;console.warn(e);if(fresh)$('app').innerHTML=`<div class="empty"><h2>Could not load this</h2><p>${esc(/abort|fetch|load failed|network/i.test(e.message)?'The score source did not answer. Check your connection. It will keep trying.':e.message)}</p><p><button class="btn" data-retry>Try again</button></p></div>`}
- status();timer=setTimeout(()=>document.hidden?0:run(),live?10000:60000)}
-function nav(){R=parse();if(R.v!='game')G=null;teamSide=0;const s=R.v=='scores'?R.a[0]:R.a[0];$('tabs').innerHTML=SPORTS.map(x=>`<a href="#scores/${x[0]}" ${x[0]==s?'aria-current="page"':''}>${x[1]}</a>`).join('');run(true);scrollTo(0,0)}
+ status();timer=setTimeout(()=>document.hidden?0:run(),live?60000:300000)}
+function nav(){R=parse();if(R.v!='game')G=null;teamSide=0;const s=R.v=='alerts'?'alerts':R.a[0];$('tabs').innerHTML=SPORTS.map(x=>`<a href="${x[0]=='alerts'?'#alerts':'#scores/'+x[0]}" ${x[0]==s?'aria-current="page"':''}>${x[1]}</a>`).join('');run(true);scrollTo(0,0)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)run()});addEventListener('hashchange',nav);
 let qt;$('q').oninput=e=>{clearTimeout(qt);const v=e.target.value.trim();if(v.length>2)qt=setTimeout(()=>location.hash='search/'+encodeURIComponent(v),450)};
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
- if(d.fav){const[k,sp,l,i,n,lo]=JSON.parse(d.fav);if(k=='l'){const x=sp+'|'+l;favL=favL.includes(x)?favL.filter(y=>y!=x):[...favL,x];keep('leagues',favL)}else{favT=isFT(sp,i)?favT.filter(f=>!(f.sp==sp&&f.id==i)):[...favT,{sp,lg:l,id:i,n,logo:lo}];keep('teams',favT)}const on=k=='l'?isFL(sp,l):isFT(sp,i);for(const s of document.querySelectorAll('.star'))if(s.dataset.fav==d.fav){s.setAttribute('aria-pressed',on);s.textContent=on?'★':'☆'}if(R.v=='scores')run()}
+ if(d.fav){const[k,sp,l,i,n,lo]=JSON.parse(d.fav);if(k=='l'){const x=sp+'|'+l;favL=favL.includes(x)?favL.filter(y=>y!=x):[...favL,x];keep('leagues',favL)}else{favT=isFT(sp,i)?favT.filter(f=>!(f.sp==sp&&f.id==i)):[...favT,{sp,lg:l,id:i,n,logo:lo}];keep('teams',favT)}const on=k=='l'?isFL(sp,l):isFT(sp,i);for(const s of document.querySelectorAll('.star'))if(s.dataset.fav==d.fav){s.setAttribute('aria-pressed',on);s.textContent=on?'★':'☆'}if(R.v=='scores')run();syncAlerts()}
  else if('day'in d){date=d.day=='0'?iso(new Date):add(date,+d.day);run(true)}
  else if('live'in d){liveOnly=!liveOnly;run()}
  else if('side'in d){teamSide=+d.side;paint()}
  else if('h2h'in d)h2h10();
- else if('alerts'in d)setAlerts();
+ else if(d.al)alertAct(d.al,b);
  else if('retry'in d)run(true);
  else if(d.golg){const[s,l]=d.golg.split('|');league[s]=l;location.hash='scores/'+s}});
 document.addEventListener('change',e=>{const t=e.target;if(t.id=='date'&&t.value){date=t.value;run(true)}if(t.id=='lgsel'){league[R.a[0]]=t.value;run(true)}if(t.id=='season'){R.a[R.v=='team'?3:2]=t.value;run(true)}});

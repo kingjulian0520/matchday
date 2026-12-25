@@ -1,0 +1,14 @@
+{
+  "name": "matchday",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --test-scheduled",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "http_ece": "^1.2.3",
+    "wrangler": "^4.177.0"
+  }
+}
