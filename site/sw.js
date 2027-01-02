@@ -5,7 +5,7 @@ self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(L=>Promise.al
 const save=(k,r)=>{if(r.ok){const c=r.clone();return caches.open(C).then(x=>x.put(k,c)).then(()=>r)}return r},saved=k=>caches.match(k,{ignoreSearch:true});
 self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!='GET'||u.origin!=location.origin||u.pathname.startsWith('/api/'))return;
  if(e.request.mode=='navigate'){const net=fetch(e.request).then(r=>save('/',r));e.waitUntil(net.catch(()=>{}));e.respondWith(Promise.race([net,new Promise((_,no)=>setTimeout(no,2500))]).catch(()=>saved('/').then(r=>r||net)));return}
- if(/^\/(app|motion|scroll)\.|\.(woff2|png)$/.test(u.pathname)){e.respondWith(saved(e.request).then(r=>r||fetch(e.request).then(r=>save(e.request,r))));return}
+ if(/^\/(app|motion|scroll|coin)\.|\.(woff2|png)$/.test(u.pathname)){e.respondWith(saved(e.request).then(r=>r||fetch(e.request).then(r=>save(e.request,r))));return}
  e.respondWith(fetch(e.request).then(r=>save(e.request,r)).catch(()=>saved(e.request).then(r=>r||Response.error())))});
 self.addEventListener('push',e=>{let m={};try{m=e.data.json()}catch{}e.waitUntil(self.registration.showNotification(m.title||'Matchday',{body:m.body||'',tag:m.tag,icon:'/icon-192.png',badge:'/icon-192.png',data:{url:m.url||'/#scores/fav'}}))});
 self.addEventListener('notificationclick',e=>{e.notification.close();const u=new URL(e.notification.data?.url||'/',location.origin).href;e.waitUntil(self.clients.matchAll({type:'window'}).then(L=>L[0]?L[0].navigate(u).then(c=>(c||L[0]).focus()):self.clients.openWindow(u)))});

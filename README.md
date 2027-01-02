@@ -3,8 +3,8 @@
 Scores, lineups, standings, head to head and predictions for soccer, basketball, football, tennis, MMA and boxing, plus phone alerts and a play-money pick-the-winner game with parlays and friend groups (Jozzy Bucks: 50 a week that carry over, no cash value, nothing to buy or win). Live at [matchdaystat.org](https://matchdaystat.org).
 
 - `site/` is the website's source: `app.js` (everything the page does), `head.html` (layout and styles), `sw.js` (offline copy and alerts), `leagues.json` (soccer leagues).
-- `site/motion.js` is all movement (plates hanging and dropping, the sliding tab bar, the torn bet ticket), built on [GSAP](https://gsap.com). `site/scroll.js` is smooth wheel scrolling on computers with [Lenis](https://lenis.dev). Both load after the first scores, and the site works without them.
-- `public/` is what gets served. `index.html`, `app.<hash>.js`, `motion.<hash>.js`, `scroll.<hash>.js`, `sw.js` and `_headers` are made by the build, so edit `site/` instead.
+- `site/motion.js` is all movement (plates hanging and dropping, the sliding tab bar, the torn bet ticket), built on [GSAP](https://gsap.com). `site/coin.js` is the 3D Jozzy Buck on the profile, made with [three.js](https://threejs.org) and loaded only there. `site/scroll.js` is smooth wheel scrolling on computers with [Lenis](https://lenis.dev). Both load after the first scores, and the site works without them.
+- `public/` is what gets served. `index.html`, `app.<hash>.js`, `motion.<hash>.js`, `scroll.<hash>.js`, `coin.<hash>.js`, `sw.js` and `_headers` are made by the build, so edit `site/` instead.
 - `src/worker.js` runs once a minute: hour-before alerts, NFL and NBA quarter alerts, bet results.
 - `src/scores.js` reads NFL and NBA scores from BALLDONTLIE and works out win chances.
 - `src/more.js` reads boxing (Boxerbook, no key), soccer (football-data.org) and tennis and MMA (OddsPapi) for the betting game.
@@ -14,7 +14,7 @@ Scores, lineups, standings, head to head and predictions for soccer, basketball,
 - `tools/tendencies.py` rebuilds `public/tend.json` and `public/roles.json` from nflverse. GitHub runs it on a schedule.
 
 ## The look
-The site is a hand-hung stadium scoreboard: a painted green board, games slotted in as plates, scores on number plates, yellow for anything live, and bets as paper tickets. Colors are at the top of the styles in `site/head.html`. Headlines use [Big Shoulders](https://github.com/xotypeco/big_shoulders), drawn for Chicago (SIL Open Font License, `site/board-font-LICENSE.txt`); text uses Geist. The split-flap and tear-off ideas were studied in [React Bits](https://github.com/DavidHDev/react-bits); the code here is our own.
+The site is a hand-hung stadium scoreboard: a painted green board, games slotted in as plates, scores on number plates, yellow for anything live, and bets as paper tickets. Colors are at the top of the styles in `site/head.html`. A theme only changes the paint: add one with a `[data-theme=name]` line there and its name in `THEMES` in `site/app.js`. Team themes are worked out from that team's two colors (`teamPaint`). The choice is saved on the phone and, when signed in, on the account. Headlines use [Big Shoulders](https://github.com/xotypeco/big_shoulders), drawn for Chicago (SIL Open Font License, `site/board-font-LICENSE.txt`); text uses Geist. The split-flap and tear-off ideas were studied in [React Bits](https://github.com/DavidHDev/react-bits); the code here is our own.
 
 ## Change the website
 1. `npm install` once.

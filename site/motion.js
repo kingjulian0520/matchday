@@ -17,3 +17,5 @@ export function tear(slip){if(still()||!slip)return;const r=slip.getBoundingClie
  const s=t.querySelector('.stub');gsap.timeline({onComplete:()=>t.remove()}).to(s,{rotation:5,y:6,transformOrigin:'0% 0%',duration:.22,ease:'power2.out'}).to(s,{y:innerHeight-r.top,x:-30,rotation:24,duration:.6,ease:'power2.in'}).to(t.querySelector('.tk'),{y:-40,autoAlpha:0,duration:.35,ease:'power2.in'},'-=.3')}
 export function pop(b){if(!still())gsap.fromTo(b,{scale:.5,rotation:-40},{scale:1,rotation:0,duration:.5,ease:'back.out(3)',clearProps:'transform'})}
 export function bug(el){if(!still())gsap.fromTo(el,{yPercent:-60,autoAlpha:0},{yPercent:0,autoAlpha:1,duration:.28,ease:'power2.out',clearProps:'all'})}
+/* A number that runs from what it was to what it is */
+export function count(el,a,b,fmt){if(!el||a==b)return;if(still())return;const o={v:a};el.textContent=fmt(a);gsap.to(o,{v:b,duration:.9,ease:'power2.inOut',onUpdate:()=>{el.textContent=fmt(Math.round(o.v*10)/10)},onComplete:()=>{el.textContent=fmt(b)}})}
