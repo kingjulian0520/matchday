@@ -1,4 +1,6 @@
-"""Builds public/tend.json: how each NFL team plays, defends, and what it allows by position.
+"""Builds two small files the page reads.
+public/tend.json   how each NFL team plays, defends, and what it allows by position
+public/roles.json  each player's depth chart spot, snaps and per-game numbers, used to explain injuries
 
 Data: nflverse play-by-play (CC-BY 4.0) and FTN charting / participation ("FTN Data via nflverse", CC-BY-SA 4.0).
 Run: python tools/tendencies.py            (needs pandas, pyarrow)
@@ -7,7 +9,7 @@ import datetime as dt, io, json, pathlib, sys, urllib.error, urllib.request
 import pandas as pd
 
 BASE = 'https://github.com/nflverse/nflverse-data/releases/download/'
-OUT = pathlib.Path(__file__).resolve().parent.parent / 'public' / 'tend.json'
+PUBLIC = pathlib.Path(__file__).resolve().parent.parent / 'public'
 ESPN = {'LA': 'LAR', 'WAS': 'WSH'}  # the site uses ESPN's team codes
 MIN_WEEKS = 4  # before this a new season says too little, so the last one is used
 
@@ -30,7 +32,7 @@ def season_plays():
     year = now.year if now.month >= 9 else now.year - 1
     for y in (year, year - 1):
         p = load(f'pbp/play_by_play_{y}.parquet', [
-            'game_id', 'play_id', 'week', 'season_type', 'posteam', 'defteam', 'play_type', 'qb_dropback', 'qb_kneel',
+            'game_id', 'game_date', 'play_id', 'week', 'season_type', 'posteam', 'defteam', 'play_type', 'qb_dropback', 'qb_kneel',
             'qb_spike', 'two_point_attempt', 'air_yards', 'pass_location', 'run_gap', 'run_location', 'pass_oe',
             'passing_yards', 'rushing_yards', 'receiving_yards', 'receiver_player_id', 'rusher_player_id'])
         if p is not None and p.week.nunique() >= MIN_WEEKS:
@@ -47,6 +49,77 @@ def ranked(s, digits=3):
     """{team: [value, rank]} where rank 1 is the most."""
     k = s.rank(ascending=False, method='min')
     return {t: [round(float(v), digits), int(k[t])] for t, v in s.items() if pd.notna(v)}
+
+
+def save(name, new):
+    out, today = PUBLIC / name, dt.date.today()
+    if out.exists():
+        old = json.loads(out.read_text())
+        when = old.pop('updated', '2000-01-01')
+        # a fresh date once a month keeps GitHub from switching the schedule off in the off-season
+        if old == json.loads(json.dumps(new)) and (today - dt.date.fromisoformat(when)).days < 30:
+            return print('No change:', name)
+    out.write_text(json.dumps({'updated': str(today), **new}, separators=(',', ':')))
+    print('Wrote', name, out.stat().st_size, 'bytes, week', new['week'])
+
+
+SPECIAL = {'PK', 'P', 'H', 'PR', 'KR', 'LS'}
+
+
+def roles(year, plays):
+    """Depth chart spot, snap share and per-game numbers for every player on a roster."""
+    r = load(f'rosters/roster_{year}.parquet', ['gsis_id', 'espn_id', 'pfr_id', 'full_name', 'team', 'status']).dropna(subset=['gsis_id', 'espn_id'])
+    r = r[~r.status.isin(['CUT', 'RET'])].drop_duplicates('gsis_id')
+    snaps = load(f'snap_counts/snap_counts_{year}.parquet', ['week', 'pfr_player_id', 'team', 'offense_pct', 'defense_pct', 'st_pct'])
+    snaps = snaps.assign(pct=snaps[['offense_pct', 'defense_pct']].max(axis=1)).merge(r, left_on=['pfr_player_id', 'team'], right_on=['pfr_id', 'team'])
+    stats = load(f'stats_player/stats_player_week_{year}.parquet')
+    d = load(f'depth_charts/depth_charts_{year}.parquet', ['dt', 'team', 'gsis_id', 'espn_id', 'player_name', 'pos_abb', 'pos_rank']).dropna(subset=['gsis_id'])
+    d['day'] = d.dt.str[:10]
+    day = plays.groupby(['posteam', 'week']).game_date.first()
+    weeks = {t: sorted(g.index.get_level_values(1)) for t, g in day.groupby(level=0)}
+    d = d.assign(sp=d.pos_abb.isin(SPECIAL)).sort_values(['day', 'sp', 'pos_rank'])
+    listed = {k: g for k, g in d.drop_duplicates(['gsis_id', 'team', 'day']).groupby(['gsis_id', 'team'])}
+    team_targets = stats.groupby(['team', 'week']).targets.sum()
+    S, P = {k: g for k, g in snaps.groupby(['gsis_id', 'team'])}, {k: g for k, g in stats.groupby(['player_id', 'team'])}
+    out = {}
+    for x in r.itertuples():
+        key = (x.gsis_id, x.team)
+        mine, chart = S.get(key), listed.get(key)
+        on = mine[mine.pct > 0] if mine is not None else None
+        v = {}
+        last = int(mine.week.max()) if mine is not None else None
+        if chart is not None:
+            # his spot when he last played, because injured players slide down the chart
+            c = chart
+            if last:
+                then = chart[chart.day <= day[x.team, last]]
+                c = then if len(then) else chart
+            v['s'], v['k'] = c.pos_abb.iloc[-1], int(c.pos_rank.iloc[-1])
+        if last:
+            v['l'], v['m'] = last, sum(w > last for w in weeks[x.team])
+        if on is not None and len(on):
+            g = len(on)
+            v['g'], v['p'] = g, round(float(on.pct.mean()), 2)
+            q = P.get(key)
+            if q is not None:
+                q = q[q.week.isin(on.week)]
+                tot = q.sum(numeric_only=True)
+                n = {'py': tot.passing_yards / g, 'pt': tot.passing_tds, 'pi': tot.passing_interceptions, 'ry': tot.rushing_yards / g,
+                     'ca': tot.carries / g, 'ey': tot.receiving_yards / g, 're': tot.receptions / g, 'td': tot.rushing_tds + tot.receiving_tds,
+                     'ts': tot.targets / max(1, sum(team_targets.get((x.team, w), 0) for w in on.week)),
+                     'tk': (tot.def_tackles_solo + tot.def_tackle_assists) / g, 'sk': tot.def_sacks, 'in': tot.def_interceptions, 'pd': tot.def_pass_defended}
+                v.update({k: round(float(a), 3 if k == 'ts' else 1) for k, a in n.items() if round(float(a), 3)})
+        if mine is not None and v.get('s') == 'PK' and key in P:
+            v['fm'], v['fa'] = int(P[key].fg_made.sum()), int(P[key].fg_att.sum())
+        if v:
+            out[str(x.espn_id)] = {'t': ESPN.get(x.team, x.team), **v}
+    now = d[d.dt == d.groupby('team').dt.transform('max')]
+    now = now[now.gsis_id.isin(r[r.status == 'ACT'].gsis_id)].sort_values('pos_rank')
+    chart = {ESPN.get(t, t): {s: [[str(a), b, int(c)] for a, b, c in zip(q.espn_id, q.player_name, q.pos_rank)][:6] for s, q in g.groupby('pos_abb') if s not in SPECIAL - {'PK', 'P'}}
+             for t, g in now.groupby('team')}
+    if len(chart) != 32 or len(out) < 1200:
+        sys.exit(f'Unexpected roles: {len(chart)} teams, {len(out)} players.')
+    return {'season': year, 'week': int(plays.week.max()), 'chart': chart, 'p': out}
 
 
 def main():
@@ -121,15 +194,8 @@ def main():
         'season': year, 'week': int(p.week.max()), 'charted': int(f.week.max()), 'covSeason': cov_year, 'carry': CARRY,
         'avg': {**{k: round(float(v.mean()), 3) for k, v in {**off, **dfn}.items()}, **({'man': round(sum(c['man'][0] for c in cov.values()) / len(cov), 3)} if cov else {})},
         'credit': 'nflverse play-by-play (CC-BY 4.0); FTN Data via nflverse (CC-BY-SA 4.0)', 'teams': teams}
-    today = dt.date.today()
-    if OUT.exists():
-        old = json.loads(OUT.read_text())
-        when = old.pop('updated', '2000-01-01')
-        # a fresh date once a month keeps GitHub from switching the schedule off in the off-season
-        if old == json.loads(json.dumps(new)) and (today - dt.date.fromisoformat(when)).days < 30:
-            return print('No change.')
-    OUT.write_text(json.dumps({'updated': str(today), **new}, separators=(',', ':')))
-    print('Wrote', OUT, OUT.stat().st_size, 'bytes, season', year, 'week', new['week'])
+    save('tend.json', new)
+    save('roles.json', roles(year, p))
 
 
 main()

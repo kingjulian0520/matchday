@@ -1,5 +1,5 @@
 name: NFL play styles
-# Rebuilds public/tend.json each morning in season (weekly in the off-season). Free: no keys needed.
+# Rebuilds public/tend.json and public/roles.json each morning in season (weekly in the off-season). Free: no keys needed.
 on:
   schedule:
     - cron: '30 11 * 1,2,9-12 *'
@@ -20,9 +20,10 @@ jobs:
       - run: python tools/tendencies.py
       - name: Save if changed
         run: |
-          git diff --quiet public/tend.json && exit 0
+          git add public/tend.json public/roles.json
+          git diff --cached --quiet && exit 0
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Update NFL play styles' public/tend.json
+          git commit -m 'Update NFL play styles and player roles'
           git pull --rebase
           git push
