@@ -64,27 +64,41 @@ def save(name, new):
 
 
 SPECIAL = {'PK', 'P', 'H', 'PR', 'KR', 'LS'}
+OFFENSE = {'QB', 'RB', 'FB', 'WR', 'TE', 'LT', 'LG', 'C', 'RG', 'RT'}
 
 
 def roles(year, plays):
     """Depth chart spot, snap share and per-game numbers for every player on a roster."""
-    r = load(f'rosters/roster_{year}.parquet', ['gsis_id', 'espn_id', 'pfr_id', 'full_name', 'team', 'status']).dropna(subset=['gsis_id', 'espn_id'])
-    r = r[~r.status.isin(['CUT', 'RET'])].drop_duplicates('gsis_id')
-    snaps = load(f'snap_counts/snap_counts_{year}.parquet', ['week', 'pfr_player_id', 'team', 'offense_pct', 'defense_pct', 'st_pct'])
+    r = load(f'rosters/roster_{year}.parquet', ['gsis_id', 'espn_id', 'pfr_id', 'full_name', 'team', 'status', 'position', 'depth_chart_position'])
+    d = load(f'depth_charts/depth_charts_{year}.parquet', ['dt', 'team', 'espn_id', 'player_name', 'pos_abb', 'pos_rank'])
+    snaps = load(f'snap_counts/snap_counts_{year}.parquet', ['week', 'player', 'pfr_player_id', 'team', 'offense_snaps', 'defense_snaps', 'offense_pct', 'defense_pct', 'st_pct'])
+    alias = snaps.drop_duplicates('pfr_player_id').set_index('pfr_player_id').player
+    # both files carry ESPN's id, which is the one the page uses; the league's own id is blank for some players
+    for x in (r, d):
+        x['espn_id'] = x.espn_id.astype(str).str.replace(r'\.0$', '', regex=True).replace({'nan': None, 'None': None, '<NA>': None, '': None})
+    named = d.dropna(subset=['espn_id']).drop_duplicates(['player_name', 'team']).set_index(['player_name', 'team']).espn_id
+    d = d.dropna(subset=['espn_id'])
+    known = {t: set(g.espn_id) for t, g in d.groupby('team')}
+    # the depth chart comes from ESPN, so its id wins when the roster's is blank or belongs to someone else with that name
+    r['espn_id'] = [e if e and e in known.get(t, ()) else named.get((n, t)) or named.get((alias.get(p), t)) or e
+                    for e, n, t, p in zip(r.espn_id, r.full_name, r.team, r.pfr_id)]
+    r = r.dropna(subset=['espn_id'])
+    r = r[~r.status.isin(['CUT', 'RET'])].drop_duplicates('espn_id')
+    teams_of = snaps.groupby('pfr_player_id').team.nunique()
     snaps = snaps.assign(pct=snaps[['offense_pct', 'defense_pct']].max(axis=1)).merge(r, left_on=['pfr_player_id', 'team'], right_on=['pfr_id', 'team'])
     stats = load(f'stats_player/stats_player_week_{year}.parquet')
-    d = load(f'depth_charts/depth_charts_{year}.parquet', ['dt', 'team', 'gsis_id', 'espn_id', 'player_name', 'pos_abb', 'pos_rank']).dropna(subset=['gsis_id'])
     d['day'] = d.dt.str[:10]
     day = plays.groupby(['posteam', 'week']).game_date.first()
     weeks = {t: sorted(g.index.get_level_values(1)) for t, g in day.groupby(level=0)}
     d = d.assign(sp=d.pos_abb.isin(SPECIAL)).sort_values(['day', 'sp', 'pos_rank'])
-    listed = {k: g for k, g in d.drop_duplicates(['gsis_id', 'team', 'day']).groupby(['gsis_id', 'team'])}
+    listed = {k: g for k, g in d.groupby(['espn_id', 'team'])}
+    three_four = set(d[(d.dt == d.groupby('team').dt.transform('max')) & (d.pos_abb == 'LILB')].team)
     team_targets = stats.groupby(['team', 'week']).targets.sum()
-    S, P = {k: g for k, g in snaps.groupby(['gsis_id', 'team'])}, {k: g for k, g in stats.groupby(['player_id', 'team'])}
-    out = {}
+    S, P = {k: g for k, g in snaps.groupby(['espn_id', 'team'])}, {k: g for k, g in stats.groupby(['player_id', 'team'])}
+    out, wrong = {}, []
     for x in r.itertuples():
         key = (x.gsis_id, x.team)
-        mine, chart = S.get(key), listed.get(key)
+        mine, chart = S.get((x.espn_id, x.team)), listed.get((x.espn_id, x.team))
         on = mine[mine.pct > 0] if mine is not None else None
         v = {}
         last = int(mine.week.max()) if mine is not None else None
@@ -94,7 +108,22 @@ def roles(year, plays):
             if last:
                 then = chart[chart.day <= day[x.team, last]]
                 c = then if len(then) else chart
-            v['s'], v['k'] = c.pos_abb.iloc[-1], int(c.pos_rank.iloc[-1])
+            c = c[c.day == c.day.iloc[-1]]
+            if on is not None and len(on):
+                # a man listed on both sides of the ball counts as what he plays more
+                attack = on.offense_snaps.sum() > on.defense_snaps.sum()
+                side = c[~c.sp & (c.pos_abb.isin(OFFENSE) == attack)]
+                other = c[~c.sp & (c.pos_abb.isin(OFFENSE) != attack)]
+                c = side if len(side) else c
+                if min(on.offense_snaps.sum(), on.defense_snaps.sum()) >= 20 and len(side) and (len(other) or x.position == 'WR'):
+                    v['x'] = other.pos_abb.iloc[0] if len(other) else x.position
+                    v['xp'] = round(float((on.defense_pct if attack else on.offense_pct).mean()), 2)
+            v['s'], v['k'] = c.pos_abb.iloc[0], int(c.pos_rank.iloc[0])
+            if on is not None and len(on) and v['s'] not in SPECIAL and (v['s'] in OFFENSE) != attack:
+                wrong.append((x.full_name, v['s']))
+            # in a 3-4 the outside linebackers are the pass rushers
+            if v['s'] in ('WLB', 'SLB') and x.team in three_four and x.depth_chart_position not in ('ILB', 'MLB'):
+                v['e'] = 1
         if last:
             v['l'], v['m'] = last, sum(w > last for w in weeks[x.team])
         if on is not None and len(on):
@@ -109,14 +138,22 @@ def roles(year, plays):
                      'ts': tot.targets / max(1, sum(team_targets.get((x.team, w), 0) for w in on.week)),
                      'tk': (tot.def_tackles_solo + tot.def_tackle_assists) / g, 'sk': tot.def_sacks, 'in': tot.def_interceptions, 'pd': tot.def_pass_defended}
                 v.update({k: round(float(a), 3 if k == 'ts' else 1) for k, a in n.items() if round(float(a), 3)})
+                if 'x' in v:
+                    # his defensive games, which the page's own feed leaves out
+                    v['gm'] = [[ESPN.get(z.opponent_team, z.opponent_team), int(z.def_tackles_solo + z.def_tackle_assists), int(z.def_interceptions), int(z.def_pass_defended)]
+                               for z in q.sort_values('week').itertuples()]
+            if teams_of.get(x.pfr_id, 1) > 1:
+                v['j'] = 1
         if mine is not None and v.get('s') == 'PK' and key in P:
             v['fm'], v['fa'] = int(P[key].fg_made.sum()), int(P[key].fg_att.sum())
         if v:
             out[str(x.espn_id)] = {'t': ESPN.get(x.team, x.team), **v}
     now = d[d.dt == d.groupby('team').dt.transform('max')]
-    now = now[now.gsis_id.isin(r[r.status == 'ACT'].gsis_id)].sort_values('pos_rank')
+    now = now[now.espn_id.isin(r[r.status == 'ACT'].espn_id)].sort_values('pos_rank')
     chart = {ESPN.get(t, t): {s: [[str(a), b, int(c)] for a, b, c in zip(q.espn_id, q.player_name, q.pos_rank)][:6] for s, q in g.groupby('pos_abb') if s not in SPECIAL - {'PK', 'P'}}
              for t, g in now.groupby('team')}
+    if len(wrong) > 5:
+        sys.exit(f'Listed on one side of the ball but plays the other: {wrong}')
     if len(chart) != 32 or len(out) < 1200:
         sys.exit(f'Unexpected roles: {len(chart)} teams, {len(out)} players.')
     return {'season': year, 'week': int(plays.week.max()), 'chart': chart, 'p': out}
