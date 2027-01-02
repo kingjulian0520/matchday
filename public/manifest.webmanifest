@@ -1,23 +1,42 @@
 {
- "name": "Matchday live scores",
+ "id": "/",
+ "name": "Matchday",
  "short_name": "Matchday",
- "start_url": "./",
- "scope": "./",
+ "description": "Live scores, stats, predictions and friendly bets with pretend money.",
+ "start_url": "/",
+ "scope": "/",
  "display": "standalone",
- "background_color": "#c43610",
- "theme_color": "#c43610",
+ "background_color": "#f3f3f1",
+ "theme_color": "#f3f3f1",
+ "categories": [
+  "sports"
+ ],
  "icons": [
   {
-   "src": "icon-192.png",
+   "src": "/icon-192.png",
    "sizes": "192x192",
    "type": "image/png",
    "purpose": "any maskable"
   },
   {
-   "src": "icon-512.png",
+   "src": "/icon-512.png",
    "sizes": "512x512",
    "type": "image/png",
    "purpose": "any maskable"
+  }
+ ],
+ "shortcuts": [
+  {
+   "name": "Favorites",
+   "url": "/#scores/fav"
+  },
+  {
+   "name": "Make a bet",
+   "url": "/#bet"
+  },
+  {
+   "name": "Groups",
+   "url": "/#play"
   }
  ]
 }
