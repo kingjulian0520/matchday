@@ -1,5 +1,5 @@
 // Keeps one copy of the site on the phone: it opens without a connection, and a slow connection gets the saved page after 2.5 seconds. Scores are never saved here.
-const V='43a95e8eb0',C='matchday-'+V,CORE=['/','/app.'+V+'.js','/geist.woff2','/icon-192.png','/manifest.webmanifest'];
+const V='06b09d0a14',C='matchday-'+V,CORE=['/','/app.'+V+'.js','/geist.woff2','/icon-192.png','/manifest.webmanifest'];
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(C).then(c=>c.addAll(CORE)))});
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(L=>Promise.all(L.filter(k=>k!=C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 const save=(k,r)=>{if(r.ok){const c=r.clone();return caches.open(C).then(x=>x.put(k,c)).then(()=>r)}return r},saved=k=>caches.match(k,{ignoreSearch:true});
