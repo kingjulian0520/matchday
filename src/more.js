@@ -8,6 +8,7 @@ export const schema = sql => {
   const has = sql.exec('PRAGMA table_info(games)').toArray().map(c => c.name);
   // p: home chance, pd: draw chance (soccer), res: h, a or d once it is over, tbd: only the day is known, ln: competition
   for (const [c, t] of [['p', 'REAL'], ['pd', 'REAL'], ['res', 'TEXT'], ['tbd', 'INT DEFAULT 0'], ['ln', 'TEXT']]) if (!has.includes(c)) sql.exec(`ALTER TABLE games ADD COLUMN ${c} ${t}`);
+  sql.exec('CREATE INDEX IF NOT EXISTS g3 ON games(lg, ln, start);');
 };
 async function get(u, headers = {}) {
   const r = await fetch(u, { headers: { accept: 'application/json', ...headers }, signal: AbortSignal.timeout(20000) });
@@ -94,7 +95,7 @@ async function op(sql, kv, env, s, now) {
   for (const lg of ['tennis', 'mma', 'boxing']) {
     const x = (s[lg] ??= {});
     if (x.tours?.length) { const T = x.tours; x.tours = null; for (const r of prices(lg, await call('odds-by-tournaments', { tournamentIds: T.map(t => t.id).join(','), bookmaker: 'pinnacle' }), T, now)) put(sql, r); return; }
-    if (now - (x.at || 0) > (lg === 'tennis' ? D : 3 * D) && s.n < 200) { x.at = now; x.tours = choose(lg, await call('fixtures', { sportId: OP[lg], from: new Date(now).toISOString().slice(0, 19) + 'Z', to: new Date(now + (lg === 'tennis' ? 2 : 9) * D).toISOString().slice(0, 19) + 'Z', statusId: 0, hasOdds: true })); return; }
+    if ((x.found === undefined || now - (x.at || 0) > (x.found ? 1 : 0.5) * (lg === 'tennis' ? D : 3 * D)) && s.n < 200) { x.at = now; x.found = 0; x.tours = choose(lg, await call('fixtures', { sportId: OP[lg], from: new Date(now).toISOString().slice(0, 19) + 'Z', to: new Date(now + (lg === 'tennis' ? 2 : 9) * D).toISOString().slice(0, 19) + 'Z', statusId: 0, hasOdds: true })); x.found = x.tours.reduce((n, t) => n + Object.keys(t.games).length, 0); return; }
   }
 }
 

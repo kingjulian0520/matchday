@@ -1,5 +1,6 @@
 // Accounts, friend groups and Jozzy Bucks (JB). JB are pretend: they cannot be bought, sold or cashed out.
 import { chances, mult } from './scores.js';
+import * as plus from './plus.js';
 
 // A referral pays REFER once the friend places a first bet, for REF_WEEK friends in any 7 days. New accounts have a week to add a code.
 export const REFER = 100, REF_WEEK = 5;
@@ -13,11 +14,11 @@ const need = (ok, msg) => { if (!ok) throw new Oops(msg); };
 export function week(now) { const d = new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(now) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); }
 
 export const ICONS = ['🏆', '🔥', '🐐', '👑', '⚡', '🎯', '💎', '🚀', '🦁', '🦈', '🏈', '🏀'], COLORS = ['ink', 'red', 'orange', 'green', 'teal', 'blue', 'purple', 'pink'];
-export const schema = sql => { sql.exec(`
+export const schema = sql => { plus.schema(sql); sql.exec(`
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, key TEXT UNIQUE, name TEXT, pin TEXT, salt TEXT, fails INT DEFAULT 0, lock INT DEFAULT 0, made INT, data TEXT DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS sessions(h TEXT PRIMARY KEY, uid INT, made INT);
 CREATE TABLE IF NOT EXISTS clubs(id INTEGER PRIMARY KEY, name TEXT, code TEXT UNIQUE, lg TEXT, made INT);
-CREATE TABLE IF NOT EXISTS members(gid INT, uid INT, PRIMARY KEY(gid, uid));
+CREATE TABLE IF NOT EXISTS members(gid INT, uid INT, PRIMARY KEY(gid, uid)); CREATE INDEX IF NOT EXISTS m1 ON members(uid);
 CREATE TABLE IF NOT EXISTS bets(id INTEGER PRIMARY KEY, uid INT, wk TEXT, k TEXT, lg TEXT, side TEXT, pick TEXT, vs TEXT, start INT, stake INT, p REAL, m REAL, st TEXT DEFAULT 'open', pay REAL DEFAULT 0, made INT);
 CREATE INDEX IF NOT EXISTS b1 ON bets(uid, wk); CREATE INDEX IF NOT EXISTS b2 ON bets(st, k);
 CREATE TABLE IF NOT EXISTS legs(id INTEGER PRIMARY KEY, bid INT, k TEXT, lg TEXT, side TEXT, pick TEXT, vs TEXT, start INT, m REAL, st TEXT DEFAULT 'open');
@@ -40,10 +41,11 @@ const pinOf = a => { need(Array.isArray(a) && a.length === 3 && new Set(a).size 
 const nameOf = s => { s = String(s ?? '').trim(); need(/^\p{L}{2,14}\d{2}$/u.test(s), 'Use your first name or a nickname, then 2 numbers. Like Sam27.'); return s; };
 const r2 = x => Math.round(x * 100) / 100;
 
-export async function play({ sql, kv, now = Date.now(), path, body = {}, token, ip }) {
+export async function play({ sql, kv, env = {}, now = Date.now(), path, body = {}, token, ip }) {
   const one = (q, ...a) => sql.exec(q, ...a).toArray()[0], all = (q, ...a) => sql.exec(q, ...a).toArray(), run = (q, ...a) => sql.exec(q, ...a);
   const wk = week(now), th = token ? await mac(kv, 's' + token) : '';
   const me = th ? one('SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.h=?', th) : null;
+  const sold = await plus.mine(sql, kv, env, me, now), P = sold ? { plus: sold } : {};
   const signIn = async uid => { const t = rnd(32); run('INSERT INTO sessions VALUES(?,?,?)', await mac(kv, 's' + t), uid, now); return t; };
   // 50 JB for every week since the account was made (the first week counts), plus everything won, minus everything staked. Nothing expires.
   const left = uid => { const weeks = Math.round((Date.parse(wk) - Date.parse(week(one('SELECT made FROM users WHERE id=?', uid).made))) / 6048e5) + 1;
@@ -57,12 +59,12 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
   const legsOf = id => all('SELECT pick,vs,lg,start,m,st FROM legs WHERE bid=? ORDER BY start,id', id);
   const owner = '(SELECT uid FROM members WHERE gid=c.id ORDER BY rowid LIMIT 1)';
   const mine = () => { const u = one('SELECT * FROM users WHERE id=?', me.id);
-    return { user: { name: u.name, hide: u.hide, left: left(u.id), week: r2(one(`SELECT ${profit} v FROM bets WHERE uid=? AND wk=?`, u.id, wk).v), total: r2(one(`SELECT ${profit} v FROM bets WHERE uid=?`, u.id).v), refs: one('SELECT COUNT(*) n, COALESCE(SUM(paid>0),0) paid FROM refs WHERE uid=?', u.id), canRef: canRef(u) }, data: JSON.parse(u.data),
+    return { ...P, user: { name: u.name, hide: u.hide, left: left(u.id), week: r2(one(`SELECT ${profit} v FROM bets WHERE uid=? AND wk=?`, u.id, wk).v), total: r2(one(`SELECT ${profit} v FROM bets WHERE uid=?`, u.id).v), refs: one('SELECT COUNT(*) n, COALESCE(SUM(paid>0),0) paid FROM refs WHERE uid=?', u.id), canRef: canRef(u) }, data: JSON.parse(u.data),
       bets: all("SELECT b.id,b.k,b.lg,b.pick,b.vs,b.start,b.stake,b.m,b.st,b.pay,g.hs,g.aws,g.h FROM bets b LEFT JOIN games g ON g.k=b.k WHERE uid=? AND st!='void' ORDER BY (st='open') DESC, b.start DESC LIMIT 150", u.id).map(b => b.k === 'parlay' ? { ...b, legs: legsOf(b.id) } : b),
       groups: all(`SELECT c.id,c.name,c.code,c.lg,c.icon,c.color,c.base,(SELECT COUNT(*) FROM members WHERE gid=c.id) n,${owner}=m.uid own FROM clubs c JOIN members m ON m.gid=c.id WHERE m.uid=? ORDER BY c.id`, u.id) }; };
   const look = () => { const name = String(body.name ?? '').trim().slice(0, 24); need(name.length > 1, 'Give the group a name.'); return [name, LGS.includes(body.lg) ? body.lg : 'all', ICONS.includes(body.icon) ? body.icon : ICONS[0], COLORS.includes(body.color) ? body.color : COLORS[0]]; };
   try {
-    if (path === 'me') return { data: me ? mine() : { user: null } };
+    if (path === 'me') return { data: me ? mine() : { user: null, ...P } };
     if (path === 'games') {
       const f = { nfl: chances(sql, 'nfl', now), nba: chances(sql, 'nba', now) };
       const L = all("SELECT k,lg,start,h,a,p,pd,tbd,ln FROM games WHERE state='pre' AND start>? AND start<? ORDER BY start", now, now + 8 * 864e5).map(({ p, pd, tbd, ln, ...g }) => {
@@ -83,18 +85,21 @@ export async function play({ sql, kv, now = Date.now(), path, body = {}, token, 
       return { data: { ok: true }, cookie: await signIn(id) };
     }
     if (path === 'login') {
-      const u = one('SELECT * FROM users WHERE key=?', nameOf(body.name).toLowerCase()), pin = pinOf(body.symbols), bad = 'That name and those symbols do not match.';
-      need(u, bad); need(now >= u.lock, `Too many tries. Wait ${Math.ceil((u.lock - now) / 60e3)} minutes, then try again.`);
-      if ((await mac(kv, u.salt + pin)) !== u.pin) { const f = u.fails + 1; run('UPDATE users SET fails=?, lock=? WHERE id=?', f, f < 5 ? 0 : now + Math.min(2 ** (f - 5), 24) * 3600e3, u.id); need(false, f < 5 ? `${bad} ${5 - f} ${5 - f === 1 ? 'try' : 'tries'} left.` : 'Too many tries. This account is locked for a while.'); }
-      run('UPDATE users SET fails=0, lock=0 WHERE id=?', u.id); return { data: { ok: true }, cookie: await signIn(u.id) };
+      const u = one('SELECT * FROM users WHERE key=?', nameOf(body.name).toLowerCase()), pin = pinOf(body.symbols), day = wk + Math.floor(now / 864e5), who = 'L' + (await mac(kv, 'ip' + day + ip)).slice(0, 23), bad = 'That name and those symbols do not match.';
+      need((one('SELECT n FROM joins WHERE ip=? AND day=?', who, day)?.n || 0) < 40, 'Too many wrong tries from here today. Try again tomorrow.');
+      const miss = () => run('INSERT INTO joins VALUES(?,?,1) ON CONFLICT DO UPDATE SET n=n+1', who, day);
+      if (!u) miss(); need(u, bad); need(now >= u.lock, `Too many tries. Wait ${Math.ceil((u.lock - now) / 60e3)} minutes, then try again.`);
+      if ((await mac(kv, u.salt + pin)) !== u.pin) { miss(); const f = u.fails + 1; run('UPDATE users SET fails=?, lock=? WHERE id=?', f, f < 5 ? 0 : now + Math.min(2 ** (f - 5), 24) * 3600e3, u.id); need(false, f < 5 ? `${bad} ${5 - f} ${5 - f === 1 ? 'try' : 'tries'} left.` : 'Too many tries. This account is locked for a while.'); }
+      run('UPDATE users SET fails=0, lock=0 WHERE id=?', u.id); run('DELETE FROM sessions WHERE uid=? AND made<?', u.id, now - 400 * 864e5); return { data: { ok: true }, cookie: await signIn(u.id) };
     }
     need(me, 'Sign in first.');
     if (path === 'out') { run('DELETE FROM sessions WHERE h=?', th); return { data: { ok: true }, cookie: '' }; }
     if (path === 'symbols') { const pin = pinOf(body.symbols), salt = rnd(16); run('UPDATE users SET pin=?, salt=? WHERE id=?', await mac(kv, salt + pin), salt, me.id); run('DELETE FROM sessions WHERE uid=? AND h!=?', me.id, th); return { data: { ok: true } }; }
     if (path === 'refer') { need(canRef(me), 'A referral code can only be added in your first week, and only once.'); run('INSERT INTO refs(uid,fid,made) VALUES(?,?,?)', referrer(body.code, me.id), me.id, now); if (one('SELECT 1 FROM bets WHERE uid=?', me.id)) payRef(me.id); return { data: mine() }; }
     // Row numbers can be used again, so a deleted friend is unlinked instead of left pointing at somebody new.
-    if (path === 'remove') { run('DELETE FROM refs WHERE uid=? OR (fid=? AND paid=0)', me.id, me.id); run('UPDATE refs SET fid=0 WHERE fid=?', me.id); run('DELETE FROM legs WHERE bid IN (SELECT id FROM bets WHERE uid=?)', me.id); for (const t of ['sessions', 'members', 'bets']) run(`DELETE FROM ${t} WHERE uid=?`, me.id); run('DELETE FROM users WHERE id=?', me.id); return { data: { ok: true }, cookie: '' }; }
+    if (path === 'remove') { try { await plus.stop(sql, env, me.id); } catch { need(false, 'Your Plus payments could not be stopped, so the account was kept. Try again in a minute.'); } run('DELETE FROM refs WHERE uid=? OR (fid=? AND paid=0)', me.id, me.id); run('UPDATE refs SET fid=0 WHERE fid=?', me.id); run('DELETE FROM legs WHERE bid IN (SELECT id FROM bets WHERE uid=?)', me.id); for (const t of ['sessions', 'members', 'bets']) run(`DELETE FROM ${t} WHERE uid=?`, me.id); run('DELETE FROM clubs WHERE id NOT IN (SELECT gid FROM members)'); run('DELETE FROM users WHERE id=?', me.id); return { data: { ok: true }, cookie: '' }; }
     if (path === 'sync') { const d = JSON.stringify({ prefs: body.prefs, teams: (body.teams || []).slice(0, 100), leagues: (body.leagues || []).slice(0, 50), tabs: (Array.isArray(body.tabs) ? body.tabs : []).filter(x => typeof x === 'string').slice(0, 8), tz: String(body.tz || '').slice(0, 40) }); need(d.length < 40000, 'Too many favorites to save.'); if (d !== me.data) run('UPDATE users SET data=? WHERE id=?', d, me.id); return { data: { ok: true } }; }
+    if (path === 'plus') return { data: body.act === 'buy' ? await plus.buy(sql, kv, env, me, body.plan, now) : body.act === 'done' ? await plus.confirm(sql, env, me, body.id, now) : body.act === 'manage' ? await plus.portal(kv, env) : { error: 'Not found' } };
     // The server looks up the game and works out the odds itself, so a page cannot send its own.
     const pickOf = (k, side) => {
       const g = one('SELECT * FROM games WHERE k=?', String(k)), home = side === 'h', draw = side === 'd';

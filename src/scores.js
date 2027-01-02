@@ -22,7 +22,7 @@ export function read(lg, g) {
 // Shape that rules.js understands.
 export const asGame = r => ({ key: r.k, id: r.k, sport: SPORT[r.lg], league: r.lg, date: new Date(r.start).toISOString(), state: r.state === 'off' ? 'post' : r.state, completed: r.state !== 'off', name: r.brk ? (r.per === 2 ? 'STATUS_HALFTIME' : 'STATUS_END_PERIOD') : '', period: r.per, reg: 4, h: { id: '', n: r.h, sc: String(r.hs ?? 0), win: r.hs > r.as, sets: [] }, a: { id: '', n: r.a, sc: String(r.as ?? 0), win: r.as > r.hs, sets: [] } });
 
-export const schema = sql => sql.exec(`CREATE TABLE IF NOT EXISTS games(k TEXT PRIMARY KEY, lg TEXT, start INT, h TEXT, a TEXT, hs INT, aws INT, state TEXT, per INT, brk INT, post INT, seen INT DEFAULT 0, was TEXT DEFAULT ''); CREATE INDEX IF NOT EXISTS g1 ON games(lg, start);`);
+export const schema = sql => sql.exec(`CREATE TABLE IF NOT EXISTS games(k TEXT PRIMARY KEY, lg TEXT, start INT, h TEXT, a TEXT, hs INT, aws INT, state TEXT, per INT, brk INT, post INT, seen INT DEFAULT 0, was TEXT DEFAULT ''); CREATE INDEX IF NOT EXISTS g1 ON games(lg, start); CREATE INDEX IF NOT EXISTS g2 ON games(state, start);`);
 
 export class Refused extends Error {}
 async function get(env, lg, q) {

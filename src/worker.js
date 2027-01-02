@@ -4,17 +4,20 @@ import { newKeys, send } from './push.js';
 import * as scores from './scores.js';
 import * as jb from './play.js';
 import * as more from './more.js';
+import * as plus from './plus.js';
 
 const MAX_PHONES = 60;
 const PUSH_HOSTS = /(^|\.)(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
 const json = (x, status = 200, h = {}) => Response.json(x, { status, headers: { 'cache-control': 'no-store', ...h } });
-const PLAY = ['me', 'games', 'join', 'login', 'out', 'symbols', 'remove', 'sync', 'bet', 'parlay', 'cancel', 'club', 'edit', 'enter', 'leave', 'board', 'history', 'top', 'hide', 'peek', 'refer'];
+const PLAY = ['me', 'games', 'join', 'login', 'out', 'symbols', 'remove', 'sync', 'bet', 'parlay', 'cancel', 'club', 'edit', 'enter', 'leave', 'board', 'history', 'top', 'hide', 'peek', 'refer', 'plus'];
 
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
     if (!u.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
     const path = u.pathname.slice(5), read = req.method === 'GET';
+    // Stripe calls this one itself. It carries a signature instead of an origin.
+    if (path === 'stripe') { if (read) return json({ error: 'Not found' }, 404); const raw = await req.text(); try { return new Response(null, { status: raw.length > 400000 ? 413 : await env.ALERTS.get(env.ALERTS.idFromName('main')).hook(raw, req.headers.get('stripe-signature') || '') }); } catch (e) { console.error(e); return new Response(null, { status: 500 }); } }
     if (!read && (req.method !== 'POST' || req.headers.get('origin') !== u.origin)) return json({ error: 'Wrong origin' }, 403);
     if (read && !['status', 'me', 'games'].includes(path)) return json({ error: 'Not found' }, 404);
     const s = env.ALERTS.get(env.ALERTS.idFromName('main')), token = (req.headers.get('cookie') || '').match(/(?:^|;\s*)mday=([0-9a-f]{64})/)?.[1] || '';
@@ -40,8 +43,15 @@ export class Alerts extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.kv = ctx.storage; this.sql = ctx.storage.sql; scores.schema(this.sql); more.schema(this.sql); jb.schema(this.sql); }
   async keys() { let k = await this.kv.get('keys'); if (!k) { k = await newKeys(); await this.kv.put('keys', k); } return k; }
   async phones() { return [...(await this.kv.list({ prefix: 'phone:' })).values()]; }
-  async status() { const s = (await this.kv.get('src')) || {}; return { key: (await this.keys()).pub, last: (await this.kv.get('last')) || 0, connected: !!this.env.BDL_KEY, ok: s.ok || 0, err: s.err || '', nfl: s.nfl, nba: s.nba, more: Object.fromEntries(Object.entries((await this.kv.get('more')) || {}).map(([k, v]) => [k, { ok: v.ok || 0, err: v.err || '', used: v.n }])), keys: { soccer: !!this.env.FD_KEY, op: !!this.env.OP_KEY }, sports: this.sql.exec("SELECT lg,COUNT(*) c FROM games WHERE state='pre' AND start>? AND p IS NOT NULL GROUP BY lg", Date.now()).toArray(), games: this.sql.exec('SELECT COUNT(*) c FROM games').one().c }; }
-  play(path, body, token, ip) { return jb.play({ sql: this.sql, kv: this.kv, path, body, token, ip }); }
+  async status() { const s = (await this.kv.get('src')) || {}; return { key: (await this.keys()).pub, last: (await this.kv.get('last')) || 0, connected: !!this.env.BDL_KEY, ok: s.ok || 0, err: s.err || '', nfl: s.nfl, nba: s.nba, more: Object.fromEntries(Object.entries((await this.kv.get('more')) || {}).map(([k, v]) => [k, { ok: v.ok || 0, err: v.err || '', used: v.n, ...(k === 'op' ? { found: Object.fromEntries(['tennis', 'mma', 'boxing'].map(x => [x, v[x]?.found])) } : {}) }])), keys: { soccer: !!this.env.FD_KEY, op: !!this.env.OP_KEY }, sports: this.sql.exec("SELECT lg,COUNT(*) c FROM games WHERE state='pre' AND start>? AND p IS NOT NULL GROUP BY lg", Date.now()).toArray(), plus: await plus.health(this.kv, this.env) }; }
+  hook(raw, sig) { return plus.hook(this.sql, this.kv, this.env, raw, sig, Date.now()); }
+  async play(path, body, token, ip) {
+    // The list of games is the same for everyone and costs the most to work out, so it is kept for half a minute.
+    if (path === 'games') { if (!this.list || Date.now() - this.list.t > 30e3) this.list = { t: Date.now(), r: await jb.play({ sql: this.sql, kv: this.kv, path }) }; return this.list.r; }
+    const gone = path === 'remove' ? await jb.uidOf(this.sql, this.kv, token) : 0, r = await jb.play({ sql: this.sql, kv: this.kv, env: this.env, path, body, token, ip });
+    if (gone && r.data.ok) for (const p of await this.phones()) if (p.uid === gone) { delete p.uid; await this.kv.put('phone:' + p.sub.endpoint, p); } // the number can be used again, so a phone must not keep it
+    return r;
+  }
 
   async save(sub, p, origin, token) {
     const host = new URL(sub.endpoint);
@@ -88,6 +98,7 @@ export class Alerts extends DurableObject {
     // 3. Other sports, then pay out every pick that is over
     await more.refresh(this.sql, this.kv, this.env, now);
     for (const b of jb.settle(this.sql)) for (const p of phones) if (p.uid === b.uid) await this.push(p, { title: b.st === 'won' ? `You won ${b.pay} JB` : b.st === 'lost' ? `You lost ${b.stake} JB` : `${b.stake} JB returned`, body: b.k === 'parlay' ? `${b.pick}: ${b.vs}` : `${b.pick} over ${b.vs}`, url: '/#profile', tag: 'bet' + b.id });
+    await plus.tick(this.sql, this.kv, this.env, now);
     await this.kv.put('last', now);
   }
 }
